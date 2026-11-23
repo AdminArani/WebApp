@@ -1,4 +1,4 @@
-import { Routes, Route, HashRouter } from "react-router-dom";
+import { Routes, Route, HashRouter, useNavigate } from "react-router-dom";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import { createContext, useEffect, useState } from 'react';
@@ -16,8 +16,22 @@ import PagosDirectos from './PagosDirectos.js';
 import NoExiste from './NoExiste.js';
 import Historial from './Historial.js';
 import ValidarMail from './ValidarMail.js';
+import { DIDIT_RETURN_PATH_KEY } from './funciones/diditApi';
 import './App.css';
 export const AppContext = createContext();
+
+function DiditReturnRedirect() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const returnPath = localStorage.getItem(DIDIT_RETURN_PATH_KEY);
+    if (returnPath && localStorage.getItem('arani_session_id')) {
+      navigate(returnPath, { replace: true });
+    }
+  }, [navigate]);
+
+  return null;
+}
 
 // Actualizador de versiones en el cliente
 // ----------------------------------------------
@@ -58,20 +72,10 @@ const theme = createTheme({
   }
 });
 function App() {
-  const [logeado, set_logeado] = useState({
-    estado: false,
-    token: ''
+  const [logeado, set_logeado] = useState(() => {
+    const sessionId = localStorage.getItem('arani_session_id');
+    return { estado: Boolean(sessionId), token: sessionId || '' };
   });
-  useEffect(() => {
-    // Procesamos la session logeado en localstorage y estado
-    let arani_session_id = localStorage.getItem('arani_session_id') || false;
-    if (arani_session_id) {
-      set_logeado({
-        estado: true,
-        token: arani_session_id
-      });
-    }
-  }, []);
   return <div className={"App"}>
             <AppContext.Provider value={{
       logeado,
@@ -81,6 +85,7 @@ function App() {
                 <ThemeProvider theme={theme}>
                     <CssBaseline />
                     <HashRouter>
+                      <DiditReturnRedirect />
                         <Routes>
                             <Route path="/login" element={<Login />} />
                             <Route path="/recuperarpass" element={<RecuperarPass />} />

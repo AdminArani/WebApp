@@ -33,14 +33,13 @@ import FormEditDependeti from './componentes/formTipoDependientes.js';
 import FormEditGradoEducativo from './componentes/formEditGradoEducativo.js';
 import FormCambiarClave from './componentes/cambiarClave.js';
 import FormCambiarBanco from './componentes/cambiarBanco.js';
-import FormEditFile1 from './componentes/editFile1.js';
-import FormEditFile2 from './componentes/editFile2.js';
-import FormEditFile3 from './componentes/editFile3.js';
-import FormEditFile4 from './componentes/editFile4.js';
+import DiditKyc from './componentes/DiditKyc';
+import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, postDidit } from './funciones/diditApi';
 import React from 'react';
 import MenuItem from "@mui/material/MenuItem";
 function Perfil() {
   const gContext = useContext(AppContext);
+  const returningFromDidit = localStorage.getItem(DIDIT_RETURN_PATH_KEY) === '/perfil';
   const [usuarioDetalle, set_usuarioDetalle] = useState({});
   const [usuarioDetalleFullR, set_usuarioDetalleFullR] = useState(false);
   const [faltaTerminarRegistro, set_faltaTerminarRegistro] = useState(false);
@@ -48,8 +47,9 @@ function Perfil() {
   const [cargando2, set_cargando2] = useState(true);
   const [openterminarreg, set_openterminarreg] = useState(false);
   const [openEditarCampos, set_openEditarCampos] = useState(false);
+  const [subiendoRecibo, set_subiendoRecibo] = useState(false);
   const [walletData, set_walletData] = useState(false);
-  const [moduloEditarActivo, set_moduloEditarActivo] = useState("");
+  const [moduloEditarActivo, set_moduloEditarActivo] = useState('');
   const [clasificacion, set_clasificacion] = useState("--");
   const [apiCamposConstructor, set_apiCamposConstructor] = useState(false);
   const [usuarioFiles, set_usuarioFiles] = useState(false);
@@ -59,14 +59,66 @@ function Perfil() {
   const datosPerfilIniciales = useRef(null);
   const campoFaltanteDestino = useRef(null);
   const [perfilModificado, set_perfilModificado] = useState(false);
-  const [pasoPerfil, set_pasoPerfil] = useState(0);
+  const [pasoPerfil, set_pasoPerfil] = useState(returningFromDidit ? 6 : 0);
   const [mensajePasoIncompleto, set_mensajePasoIncompleto] = useState('');
+  const [estadoDidit, set_estadoDidit] = useState('checking');
   // const [cargandoDatosPerfil, set_cargandoDatosPerfil] = useState(false);
 
   const navigate = useNavigate();
+  const crearSnapshotPerfil = (data, files) => JSON.stringify({
+    data,
+    files: (Array.isArray(files) ? files : [])
+      .map(file => ({ type: file.type, dir: file.dir }))
+      .sort((left, right) => String(left.type).localeCompare(String(right.type)))
+  });
   const [showAplicarLink, setShowAplicarLink] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review'].includes(estadoDidit);
+  const diditAprobado = estadoDidit === 'Approved';
+  const textoEstadoDidit = diditAprobado
+    ? 'Verificada'
+    : estadoDidit === 'checking'
+      ? 'Consultando estado...'
+      : estadoDidit === 'Not Started'
+        ? 'Iniciar verificación'
+        : diditPendiente
+          ? 'Esperando respuesta del servicio de verificación...'
+          : estadoDidit === 'Declined'
+            ? 'Verificación rechazada'
+            : `Verificación no aprobada: ${estadoDidit}`;
+  const manejarDiditAprobado = () => {
+    set_estadoDidit('Approved');
+    setErrorVerificacion('');
+    set_perfilModificado(true);
+    set_openEditarCampos(false);
+    set_moduloEditarActivo('');
+    set_pasoPerfil(6);
+    if (sessionStorage.getItem(DIDIT_SESSION_STORAGE_KEY)) {
+      sessionStorage.removeItem(DIDIT_SESSION_STORAGE_KEY);
+    }
+  };
+  const esperarResultadoDidit = async sessionId => {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const data = await postDidit('status', {
+        sid: gContext.logeado?.token,
+        ...(sessionId ? { session_id: sessionId } : {})
+      });
+      const status = data?.verification_status;
+      if (typeof status === 'string') set_estadoDidit(status);
+      if (status === 'Approved') {
+        manejarDiditAprobado();
+        return;
+      }
+      if (!['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status)) return;
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+  };
   useEffect(() => {
+    if (returningFromDidit) localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
+  }, [returningFromDidit]);
+  useEffect(() => {
+    if (returningFromDidit || !navigator.geolocation) return;
+
     navigator.geolocation.getCurrentPosition(async position => {
       const {
         latitude,
@@ -94,7 +146,7 @@ function Perfil() {
         setErrorMessage('Error al obtener la ubicación. Por favor, inténtalo de nuevo más tarde.');
       }
     });
-  }, []);
+  }, [returningFromDidit]);
   async function validarPerfilEnCore(callback) {
     // Para saber si ya esta registrado en el CORE o no
     try {
@@ -110,8 +162,7 @@ function Perfil() {
         status,
         payload,
         files,
-        csas,
-        datasend
+        csas
       } = res.data;
       if (status === "ER") {
         console.error(payload.message);
@@ -124,16 +175,14 @@ function Perfil() {
       } else if (status === "OK") {
         set_usuarioDetalleFullR(res.data);
         if (datosPerfilIniciales.current === null) {
-          datosPerfilIniciales.current = JSON.stringify(payload.data);
+          datosPerfilIniciales.current = crearSnapshotPerfil(payload.data, files);
         }
         set_usuarioDetalle(payload.data);
         set_usuarioFiles(files);
         set_clasificacion(csas);
+        set_datosEnviadosArevision(false);
         if (payload.data.status === "1") {
           set_usuarioAprobadoManual(true);
-        }
-        if (datasend === "CMP") {
-          set_datosEnviadosArevision(true);
         }
 
         // Imagen perfil
@@ -188,10 +237,62 @@ function Perfil() {
     cargarDatosSeleccionables();
     // eslint-disable-next-line
   }, []);
+  useEffect(() => {
+    let disposed = false;
+    let polling = false;
+    let attempts = 0;
+    let timer;
+    const sessionId = sessionStorage.getItem(DIDIT_SESSION_STORAGE_KEY);
+    const checkDiditStatus = async () => {
+      if (disposed || polling) return;
+      polling = true;
+      try {
+        const data = await postDidit('status', {
+          sid: gContext.logeado?.token,
+          ...(sessionId ? { session_id: sessionId } : {})
+        });
+        const status = data?.verification_status;
+        if (typeof status === 'string' && !disposed) {
+          if (status === 'Approved') manejarDiditAprobado();
+          else set_estadoDidit(status);
+          if (sessionId && !['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status)) {
+            set_openEditarCampos(false);
+            set_moduloEditarActivo('');
+            set_pasoPerfil(6);
+          }
+        }
+        if (sessionId && ['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status) && attempts < 60) {
+          attempts += 1;
+          timer = setTimeout(checkDiditStatus, 5000);
+        }
+      } catch (error) {
+        if (!disposed) set_estadoDidit('Not Started');
+      } finally {
+        polling = false;
+      }
+    };
+    const refreshOnReturn = () => {
+      if (!document.hidden) checkDiditStatus();
+    };
+    checkDiditStatus();
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   function reiniciarpantalla() {
     set_openterminarreg(false);
     set_openEditarCampos(false);
     set_faltaTerminarRegistro(false);
+    set_datosEnviadosArevision(false);
+    if (usuarioDetalle.customer_id) {
+      localStorage.removeItem(`arani_profile_sent_${usuarioDetalle.customer_id}`);
+    }
     // set_cargandoDatosPerfil(true);
     //----
     validarPerfilEnCore(() => {
@@ -239,22 +340,6 @@ function Perfil() {
       }
     }
   }
-  const enviarARev = () => {
-    axios.request({
-      url: `${config.apiUrl}/api/app/send_confirmdata.php`,
-      method: "post",
-      data: {
-        sid: gContext.logeado.token
-      }
-    }).then(res => {
-      if (res.data.status === "ER") {}
-      if (res.data.status === "OK") {
-        // set_apiCamposConstructor(res.data.payload.data);
-        set_datosEnviadosArevision(true);
-        handleClickOpen(); //llama al modal 
-      }
-    }).catch(err => {});
-  };
   const [open, setOpen] = React.useState(false);
 
   // Estados iniciales
@@ -266,6 +351,7 @@ function Perfil() {
   const [enviandoConfirmacionRevision, setEnviandoConfirmacionRevision] = useState(false);
   const [errorValidacion, setErrorValidacion] = useState('');
   const [errorConfirmacionRevision, setErrorConfirmacionRevision] = useState('');
+  const [errorVerificacion, setErrorVerificacion] = useState('');
   const handleClickOpen = () => {
     setOpen(true);
   };
@@ -274,7 +360,7 @@ function Perfil() {
   };
   const tieneTodosCamposObligatoriosHechos = () => {
     if (usuarioDetalle.income_status && usuarioDetalle.bank && usuarioDetalle.marital_status && parseInt(usuarioDetalle.income) >= 1 && usuarioDetalle.home_status && usuarioDetalle.region && usuarioDetalle.county && usuarioDetalle.city && usuarioDetalle.dependents &&
-    (usuarioDetalle.dependents <= 0 || usuarioDetalle.dependents_who) && usuarioDetalle.education && usuarioDetalle.workplace && usuarioDetalle.workplace_position && usuarioDetalle.work_region && usuarioDetalle.work_county && usuarioDetalle.workplace_address && usuarioDetalle.work_experience && usuarioDetalle.ref_tipo_per && usuarioDetalle.ref_nom_per && usuarioDetalle.ref_tel_per && usuarioDetalle.ref_correo_per && usuarioDetalle.ref_tipo_lab && usuarioDetalle.ref_nom_lab && usuarioDetalle.ref_tel_lab && usuarioDetalle.ref_correo_lab && usuarioDetalle.file1 && usuarioDetalle.file2 && usuarioDetalle.file3 && usuarioDetalle.file4) {
+    (usuarioDetalle.dependents <= 0 || usuarioDetalle.dependents_who) && usuarioDetalle.education && usuarioDetalle.workplace && usuarioDetalle.workplace_position && usuarioDetalle.work_region && usuarioDetalle.work_county && usuarioDetalle.workplace_address && usuarioDetalle.work_experience && usuarioDetalle.ref_tipo_per && usuarioDetalle.ref_nom_per && usuarioDetalle.ref_tel_per && usuarioDetalle.ref_correo_per && usuarioDetalle.ref_tipo_lab && usuarioDetalle.ref_nom_lab && usuarioDetalle.ref_tel_lab && usuarioDetalle.ref_correo_lab && estadoDidit === 'Approved') {
       return true;
     } else {
       return false;
@@ -307,13 +393,10 @@ function Perfil() {
     if (!usuarioDetalle.ref_nom_lab) camposFaltantes.push('Nombre de referencia laboral');
     if (!usuarioDetalle.ref_tel_lab) camposFaltantes.push('Teléfono de referencia laboral');
     if (!usuarioDetalle.ref_correo_lab) camposFaltantes.push('Correo de referencia laboral');
-    if (!usuarioDetalle.file1) camposFaltantes.push('Identidad frontal');
-    if (!usuarioDetalle.file2) camposFaltantes.push('Identidad trasera');
-    if (!usuarioDetalle.file3) camposFaltantes.push('Recibo público');
-    if (!usuarioDetalle.file4) camposFaltantes.push('Foto selfie');
+    if (estadoDidit !== 'Approved') camposFaltantes.push('Verificación de identidad');
     return camposFaltantes;
   };
-  const camposObligatoriosTotales = 29 + (usuarioDetalle.dependents > 0 ? 1 : 0);
+  const camposObligatoriosTotales = 28 + (usuarioDetalle.dependents > 0 ? 1 : 0);
   const camposObligatoriosCompletados = camposObligatoriosTotales - obtenerCamposFaltantes().length;
   const progresoPerfil = Math.round(camposObligatoriosCompletados / camposObligatoriosTotales * 100);
   const pasosPerfil = ['Datos generales', 'Información bancaria y de ingresos', 'Situación personal y vivienda', 'Formación y empleo', 'Referencias personales', 'Referencias laborales', 'Documentos y validación'];
@@ -331,7 +414,7 @@ function Perfil() {
     'Grado educativo': 3, 'Lugar de trabajo': 3, 'Posición de trabajo': 3, 'Ubicación empleo': 3, 'Antigüedad laboral': 3,
     'Tipo de referencia personal': 4, 'Nombre de referencia personal': 4, 'Teléfono de referencia personal': 4, 'Correo de referencia personal': 4,
     'Tipo de referencia laboral': 5, 'Nombre de referencia laboral': 5, 'Teléfono de referencia laboral': 5, 'Correo de referencia laboral': 5,
-    'Identidad frontal': 6, 'Identidad trasera': 6, 'Recibo público': 6, 'Foto selfie': 6
+    'Verificación de identidad': 6
   };
   const estiloTituloSeccion = {
     m: '2rem 0 1rem 0',
@@ -384,9 +467,9 @@ function Perfil() {
   };
   useEffect(() => {
     if (datosPerfilIniciales.current !== null) {
-      set_perfilModificado(JSON.stringify(usuarioDetalle) !== datosPerfilIniciales.current);
+      set_perfilModificado(crearSnapshotPerfil(usuarioDetalle, usuarioFiles) !== datosPerfilIniciales.current);
     }
-  }, [usuarioDetalle]);
+  }, [usuarioDetalle, usuarioFiles]);
   useEffect(() => {
     if (campoFaltanteDestino.current) {
       const campo = document.getElementById(campoFaltanteDestino.current);
@@ -408,12 +491,12 @@ function Perfil() {
         workExperienceMonths: moment().diff(moment(usuarioDetalle.work_experience, "YYYY-MM-DD"), 'months'),
         education: usuarioDetalle.education,
         workType: usuarioDetalle.income_status,
-        documentsUploaded: usuarioDetalle.file1 && usuarioDetalle.file2 && usuarioDetalle.file3 && usuarioDetalle.file4 ? 1 : 0,
-        selfieValidationPassed: usuarioDetalle.file4 ? 1 : 0,
+        documentsUploaded: 1,
+        selfieValidationPassed: estadoDidit === 'Approved' ? 1 : 0,
         rpValidationPassed: 1,
         rpTime: 1,
         referralsUploaded: 1,
-        identityValidationPassed: 1,
+        identityValidationPassed: estadoDidit === 'Approved' ? 1 : 0,
         bankAccountValid: 1
       }
     };
@@ -435,6 +518,15 @@ function Perfil() {
     };
 
     try {
+      const diditData = await postDidit('status', {
+        sid: gContext.logeado?.token
+      });
+      const diditStatus = diditData?.verification_status;
+      set_estadoDidit(typeof diditStatus === 'string' ? diditStatus : 'Not Started');
+      if (diditStatus !== 'Approved') {
+        throw new Error('La verificación de identidad todavía no está aprobada.');
+      }
+
       const response = await axios.post(`${config.apiUrl}/api/DecisionRules/sendRule.php`, requestBody, {
         timeout: 0,
         headers: {
@@ -479,18 +571,39 @@ function Perfil() {
   const finalizarEnvioRevision = async () => {
     setEnviandoConfirmacionRevision(true);
     setErrorConfirmacionRevision('');
+    set_datosEnviadosArevision(false);
+    if (usuarioDetalle.customer_id) {
+      localStorage.removeItem(`arani_profile_sent_${usuarioDetalle.customer_id}`);
+    }
     try {
+      const diditData = await postDidit('status', {
+        sid: gContext.logeado?.token
+      });
+      if (diditData?.verification_status !== 'Approved') {
+        setErrorConfirmacionRevision('Debes completar la verificación de identidad antes de enviar tu perfil.');
+        setSuccessDialogOpen(false);
+        set_pasoPerfil(6);
+        return;
+      }
+
       const response = await axios.request({
         url: `${config.apiUrl}/api/app/send_confirmdata.php`,
         method: "post",
         timeout: 0,
         data: {
           sid: gContext.logeado.token
-        }
+        },
+        withCredentials: true
       });
 
       if (response.data.status !== "OK") {
-        throw new Error("El endpoint no confirmó el envío de los datos.");
+        if (response.data?.payload?.code === 'DIDIT_NOT_APPROVED') {
+          setErrorConfirmacionRevision(response.data.payload.message || 'Debes completar la verificación de identidad antes de enviar tu perfil.');
+          setSuccessDialogOpen(false);
+          set_pasoPerfil(6);
+          return;
+        }
+        throw new Error(response.data?.payload?.message || 'El endpoint no confirmó el envío de los datos.');
       }
 
       set_datosEnviadosArevision(true);
@@ -498,7 +611,9 @@ function Perfil() {
       navigate("/");
     } catch (error) {
       console.error("Error al enviar los datos a revisión:", error);
-      setErrorConfirmacionRevision("No se pudo finalizar el envío. Inténtalo de nuevo.");
+      const mensajeServidor = error.response?.data?.payload?.message || error.response?.data?.message;
+      setErrorConfirmacionRevision(mensajeServidor || error.message || "No se pudo finalizar el envío. Inténtalo de nuevo.");
+      setSuccessDialogOpen(false);
     } finally {
       setEnviandoConfirmacionRevision(false);
     }
@@ -1397,120 +1512,99 @@ function Perfil() {
 
                             </>}
                             {pasoPerfil === 6 && <>
-                            {/* Seccion de Documentos  */}
                             <Grid item xs={12} sm={12}>
-                                <Divider textAlign="left" sx={estiloTituloSeccion}>Documentos</Divider>
+                                <Divider textAlign="left" sx={estiloTituloSeccion}>Verificación de identidad</Divider>
                                 <Typography variant="body2" sx={{
                 m: '0 0 2rem 0',
                 color: 'silver'
-              }}>Comparte el comprobante digital de los documentos solicitados</Typography>
+              }}>Completa la verificación para continuar con el envío de tu perfil.</Typography>
                             </Grid>
 
-                            
-                            <Grid item xs={12} sm={6}>
-                            <List>
-                                <ListItemButton id="campo-Identidad frontal" sx={estiloCampoFaltante('Identidad frontal')} onClick={() => {
-                  if (usuarioDetalle.status === "0") {
-                    set_moduloEditarActivo('file1');
-                    set_openEditarCampos(true);
-                  } else {
-                    alert("Esta opción estará disponible en 12 meses.");
-                  }
-                }} disabled={usuarioDetalle.status === "1"} // Deshabilita el botón si es "1"
-                style={{
-                  cursor: usuarioDetalle.status === "1" ? "not-allowed" : "pointer",
-                  opacity: usuarioDetalle.status === "1" ? 0.5 : 1
-                }}>
-
-                                    <ListItemIcon>
-                                        <span className="material-symbols-outlined">badge</span>
-                                    </ListItemIcon>
-                                    <ListItemText primary={usuarioDetalle.file1 ? usuarioDetalle.file1.substr(-19) : "-----"} secondary="* Identidad frontal" />
-
-                                </ListItemButton>
-                            </List>
-
-                            </Grid>
-                            <Grid item xs={12} sm={6}>
-                            <List>
-                                <ListItemButton id="campo-Identidad trasera" sx={estiloCampoFaltante('Identidad trasera')} onClick={() => {
-                  if (usuarioDetalle.status === "0") {
-                    set_moduloEditarActivo('file2');
-                    set_openEditarCampos(true);
-                  } else {
-                    alert("Esta opción estará disponible en 12 meses.");
-                  }
-                }} disabled={usuarioDetalle.status === "1"} // Deshabilita el botón si es "1"
-                style={{
-                  cursor: usuarioDetalle.status === "1" ? "not-allowed" : "pointer",
-                  opacity: usuarioDetalle.status === "1" ? 0.5 : 1
-                }}>
-
-                                    <ListItemIcon>
-                                        <span className="material-symbols-outlined">badge</span>
-                                    </ListItemIcon>
-                                    <ListItemText primary={usuarioDetalle.file2 ? usuarioDetalle.file2.substr(-19) : "-----"} secondary="* Identidad trasera" />
-
-                                </ListItemButton>
-                            </List>
-
-                            </Grid>
-                            <Grid item xs={12} sm={6}>
-                            <List>
-                                <ListItemButton id="campo-Recibo público" sx={estiloCampoFaltante('Recibo público')} onClick={() => {
-                  if (usuarioDetalle.status === "0") {
-                    set_moduloEditarActivo('file3');
-                    set_openEditarCampos(true);
-                  } else {
-                    alert("Esta opción estará disponible en 12 meses.");
-                  }
-                }} disabled={usuarioDetalle.status === "1"} // Deshabilita el botón si status es "1"
-                style={{
-                  cursor: usuarioDetalle.status === "1" ? "not-allowed" : "pointer",
-                  opacity: usuarioDetalle.status === "1" ? 0.5 : 1
-                }}>
-
-                                    <ListItemIcon>
-                                        <span className="material-symbols-outlined">receipt_long</span>
-                                    </ListItemIcon>
-                                    <ListItemText primary={usuarioDetalle.file3 ? usuarioDetalle.file3.substr(-19) : "-----"} secondary="* Recibo público" />
-
-                                </ListItemButton>
-                            </List>
-
-                            </Grid>
-                            <Grid item xs={12} sm={6}>
-                            <List>
-                                <ListItemButton id="campo-Foto selfie" sx={estiloCampoFaltante('Foto selfie')} onClick={() => {
-                  if (usuarioDetalle.status === "0") {
-                    set_moduloEditarActivo('file4');
-                    set_openEditarCampos(true);
-                  } else {
-                    alert("Esta opción estará disponible en 12 meses.");
-                  }
-                }} disabled={usuarioDetalle.status === "1"} // Deshabilita el botón si status es "1"
-                style={{
-                  cursor: usuarioDetalle.status === "1" ? "not-allowed" : "pointer",
-                  opacity: usuarioDetalle.status === "1" ? 0.5 : 1
-                }}>
-
-                                    <ListItemIcon>
-                                        <span className="material-symbols-outlined">assignment_ind</span>
-                                    </ListItemIcon>
-                                    <ListItemText primary={usuarioDetalle.file4 ? usuarioDetalle.file4.substr(-19) : "-----"} secondary="* Foto Selfie" />
-
-                                </ListItemButton>
-                            </List>
-
-                            </Grid>
-                            
-
-                            <Grid item xs={12} sm={12}>
-                                <Divider textAlign="left" sx={estiloTituloSeccion}>Validación de datos</Divider>
+                            {diditAprobado ? (
+                              <Grid item xs={12}>
+                                <Box role="status" aria-live="polite" sx={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: 2,
+                                  p: { xs: 2, sm: 3 },
+                                  border: '1px solid #81c784',
+                                  borderRadius: 1,
+                                  backgroundColor: '#edf7ed'
+                                }}>
+                                  <Box sx={{
+                                    width: 44,
+                                    height: 44,
+                                    flex: '0 0 44px',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    borderRadius: '50%',
+                                    color: '#fff',
+                                    backgroundColor: '#2e7d32'
+                                  }}>
+                                    <span className="material-symbols-outlined" aria-hidden="true">verified</span>
+                                  </Box>
+                                  <Box>
+                                    <Typography variant="subtitle1" sx={{ color: '#1b5e20', fontWeight: 700 }}>
+                                      Identidad verificada
+                                    </Typography>
+                                    <Typography variant="body2" sx={{ color: '#2e7d32' }}>
+                                      Tu verificación fue aprobada. Puedes continuar con el envío de tu perfil.
+                                    </Typography>
+                                  </Box>
+                                </Box>
+                              </Grid>
+                            ) : (
+                              <Grid item xs={12}>
+                                <Box sx={{
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  textAlign: 'center',
+                                  gap: 1.5,
+                                  p: { xs: 3, sm: 4 },
+                                  border: `1px solid ${errorVerificacion ? '#ef9a9a' : '#b6c8ef'}`,
+                                  borderRadius: 1,
+                                  backgroundColor: errorVerificacion ? '#fff4f4' : '#f4f7ff'
+                                }}>
+                                  {errorVerificacion
+                                    ? <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '3rem', color: '#d32f2f' }}>error</span>
+                                    : diditPendiente
+                                      ? <CircularProgress size={32} />
+                                      : <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '3rem', color: '#3157a4' }}>verified_user</span>}
+                                  <Typography variant="h6" sx={{ fontWeight: 700, color: errorVerificacion ? '#b71c1c' : 'inherit' }}>
+                                    {errorVerificacion ? 'No se pudo completar la verificación' : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
+                                  </Typography>
+                                  <Typography variant="body2" role={errorVerificacion ? 'alert' : undefined} sx={{ maxWidth: 480, color: errorVerificacion ? '#b71c1c' : 'inherit' }}>
+                                    {errorVerificacion || (diditPendiente
+                                      ? 'Estamos esperando el resultado. Puedes continuar cuando recibamos la respuesta.'
+                                      : 'Autoriza el proceso y sigue las instrucciones para tomar y enviar tus fotos de identidad.')}
+                                  </Typography>
+                                  <Button
+                                    id="campo-Verificación de identidad"
+                                    variant="contained"
+                                    size="large"
+                                    disabled={diditPendiente && !errorVerificacion}
+                                    onClick={() => {
+                                      setErrorVerificacion('');
+                                      set_moduloEditarActivo('didit');
+                                      set_openEditarCampos(true);
+                                    }}
+                                    startIcon={<span className="material-symbols-outlined">photo_camera</span>}
+                                    sx={{ mt: 1, px: 3, py: 1.25, fontWeight: 700 }}
+                                  >
+                                    {errorVerificacion ? 'Reintentar verificación' : 'Iniciar verificación'}
+                                  </Button>
+                                </Box>
+                              </Grid>
+                            )}
+                            <Grid id="validacion-datos" item xs={12} sm={12}>
+                              <Divider textAlign="left" sx={estiloTituloSeccion}>Validación de datos</Divider>
                                 <Typography variant="body2" sx={{
                 m: '0 0 2rem 0',
                 color: 'silver'
               }}>Una vez finalices de completar tus datos, podrás enviarlos para su validación.</Typography>
+                                {errorConfirmacionRevision && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>{errorConfirmacionRevision}</Typography>}
                                 {!tieneTodosCamposObligatoriosHechos() && <Typography component="button" variant="body2" onClick={irAlPrimerCampoFaltante} sx={{
                 mb: 2,
                 color: '#d32f2f',
@@ -1525,12 +1619,12 @@ function Perfil() {
               }}>
                                     Para continuar es necesario que completes los campos: {obtenerCamposFaltantes().join(', ')}.
                                 </Typography>}
-                                {tieneTodosCamposObligatoriosHechos() && !perfilModificado && <Typography variant="body2" sx={{
-                mb: 2,
-                color: '#d32f2f'
-              }}>
-                                    Debes modificar al menos un campo de tu perfil antes de enviarlo a validar.
-                                </Typography>}
+                                  {datosEnviadosArevision && <Typography variant="body2" sx={{ mb: 2, color: '#2e7d32' }}>
+                                    El servidor indica que tu perfil ya fue enviado a validar.
+                                  </Typography>}
+                                  {tieneTodosCamposObligatoriosHechos() && !perfilModificado && !diditAprobado && !datosEnviadosArevision && <Typography variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>
+                                    Actualiza y guarda al menos un dato de tu perfil antes de enviarlo a validar.
+                                  </Typography>}
                             </Grid>
 
                            {/* // Modifica el botón existente y agrega el modal justo después */}
@@ -1545,9 +1639,9 @@ function Perfil() {
                   backgroundColor: '#45a049'
                 }
               }} onClick={() => setOpenConfirmModal(true)} // Abre el modal al hacer clic
-              disabled={!tieneTodosCamposObligatoriosHechos() || !perfilModificado}
+              disabled={!tieneTodosCamposObligatoriosHechos() || (!perfilModificado && !diditAprobado) || datosEnviadosArevision}
               >
-                                    Enviar a validar mis datos
+                                    {datosEnviadosArevision ? 'Perfil enviado a validar' : 'Enviar a validar mis datos'}
                                 </Button>
 
                                 {/* Modal de confirmación */}
@@ -1590,7 +1684,7 @@ function Perfil() {
                                             check_circle
                                         </span>
                                         <Typography mt={2}>
-                                          La evaluación terminó. Pulsa Continuar para completar el envío.
+                                          La evaluación terminó. Pulsa el botón para enviar tu perfil a revisión.
                                         </Typography>
                                         {errorConfirmacionRevision && <Typography color="error" sx={{ mt: 2 }}>{errorConfirmacionRevision}</Typography>}
                                     </Box>
@@ -1598,7 +1692,7 @@ function Perfil() {
 
                                <DialogActions>
                                     <Button variant="contained" onClick={finalizarEnvioRevision} disabled={enviandoConfirmacionRevision}>
-                                        {enviandoConfirmacionRevision ? "Enviando..." : "Continuar"}
+                                      {enviandoConfirmacionRevision ? "Enviando..." : "Enviar perfil a validar"}
                                     </Button>
                                 </DialogActions>
                             </Dialog>
@@ -1634,7 +1728,7 @@ function Perfil() {
         set_openterminarreg(false);
       }} todosaliobienfn={reiniciarpantalla} />
                 <Dialog onClose={() => {
-        set_openEditarCampos(false);
+              if (!subiendoRecibo) set_openEditarCampos(false);
       }} open={openEditarCampos}>
                     <DialogContent>
                         {moduloEditarActivo === 'nombres' && <FormEditNombres cerrar={() => {
@@ -1705,18 +1799,23 @@ function Perfil() {
                         {moduloEditarActivo === 'banco' && <FormCambiarBanco cerrar={() => {
             set_openEditarCampos(false);
           }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} apiCamposConstructor={apiCamposConstructor} usuarioDetalle={usuarioDetalle} />}
-                        {moduloEditarActivo === 'file1' && <FormEditFile1 cerrar={() => {
+                        {moduloEditarActivo === 'didit' && <DiditKyc sid={gContext.logeado?.token} onApproved={manejarDiditAprobado} onFlowComplete={sessionId => {
             set_openEditarCampos(false);
-          }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} />}
-                        {moduloEditarActivo === 'file2' && <FormEditFile2 cerrar={() => {
+            set_moduloEditarActivo('');
+            set_pasoPerfil(6);
+            set_mensajePasoIncompleto('');
+            esperarResultadoDidit(sessionId).catch(error => {
+              console.error('No se pudo consultar el resultado de Didit:', error);
+            });
+          }} initialError={errorVerificacion} onError={message => {
+            setErrorVerificacion(message);
+            if (message) {
+              set_openEditarCampos(false);
+              set_moduloEditarActivo('');
+            }
+          }} onClose={() => {
             set_openEditarCampos(false);
-          }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} />}
-                        {moduloEditarActivo === 'file3' && <FormEditFile3 cerrar={() => {
-            set_openEditarCampos(false);
-          }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} />}
-                        {moduloEditarActivo === 'file4' && <FormEditFile4 cerrar={() => {
-            set_openEditarCampos(false);
-          }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} />}
+          }} />}
                         {moduloEditarActivo === 'posiciontrabajo' && <FormEditWorkplacePosition cerrar={() => {
             set_openEditarCampos(false);
           }} reiniciarpantalla={reiniciarpantalla} usuarioDetalle={usuarioDetalle} />}
@@ -1859,7 +1958,7 @@ function FormEditAntiguedadLaboral({
       mt: 1,
       mb: 1
     }} container spacing={2}>
-                <Grid item xs={12} sm={12}>
+                            <Grid item xs={12} sm={12}>
                     <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale={"es"}>
                         <DatePicker fullWidth
           // onClose={()=>{set_inputFechaIngresoTrabajo({...inputFechaIngresoTrabajo, blur: true})}}

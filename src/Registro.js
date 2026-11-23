@@ -125,6 +125,32 @@ function VerticalLinearStepper2() {
   const [mensajeErrorNombre1, setMensajeErrorNombre1] = useState('');
   const [mensajeErrorNombre3, setMensajeErrorNombre3] = useState('');
   const [datosCenso, setDatosCenso] = useState(null);
+  const [validandoScore, setValidandoScore] = useState(false);
+  const [mensajeDenegado, setMensajeDenegado] = useState('');
+  const handleNextIdentidad = () => {
+    setValidandoScore(true);
+    setMensajeDenegado('');
+    axios.request({
+      url: `${config.apiUrl}/api/EquifaxNew/validarclientenuevo.php`,
+      method: "post",
+      headers: {
+        Authorization: `Bearer ${process.env.REACT_APP_EQUIFAX_TOKEN}`
+      },
+      data: {
+        identidad: inputIdentidad.valor
+      }
+    }).then(res => {
+      if (res.data?.decision === "aceptado") {
+        handleNext();
+      } else if (res.data?.decision === "denegado") {
+        setMensajeDenegado("En esta ocasión lamentablemente no puedes registrarte. Te invitamos a volver a intentarlo en 3 meses.");
+      } else {
+        setMensajeDenegado("No se pudo validar tu información. Intenta más tarde.");
+      }
+    }).catch(() => {
+      setMensajeDenegado("No se pudo validar tu información. Intenta más tarde.");
+    }).finally(() => setValidandoScore(false));
+  };
   const handleNext = () => {
     setActiveStep(prevActiveStep => prevActiveStep + 1);
   };
@@ -891,10 +917,14 @@ function VerticalLinearStepper2() {
                                 </Grid>
                                 
                                 <Grid item xs={12} sm={12}>
-                                    <Button disabled={pasoValidacionGrupo0 ? false : true} variant="contained" onClick={handleNext} sx={{
+                                    {mensajeDenegado && <Typography variant="body2" sx={{
+                  color: 'red',
+                  mb: 1
+                }}>{mensajeDenegado}</Typography>}
+                                    <Button disabled={!pasoValidacionGrupo0 || validandoScore || !!mensajeDenegado} variant="contained" onClick={handleNextIdentidad} sx={{
                   mt: 1,
                   mr: 1
-                }}>Paso siguiente</Button>
+                }}>{validandoScore ? "Validando..." : "Paso siguiente"}</Button>
                                     {/* <Button disabled={true} onClick={handleBack} sx={{ mt: 1, mr: 1 }} >Paso anterior</Button> */}
                                 </Grid>
                             </Grid>

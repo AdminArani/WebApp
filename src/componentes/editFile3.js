@@ -2,48 +2,64 @@ import config from '../config';
 import axios from 'axios';
 import { useContext, useEffect, useState } from 'react';
 import { AppContext } from '../App';
-import { Button, Typography, Box, Grid } from "@mui/material";
+import { Alert, Button, Typography, Box, Grid } from "@mui/material";
 import logoArani from '../images/reciboluz.jpeg';
 
 //Editar archivo 3
 function FormEditFile3({
+  cerrar,
+  actualizarPerfil,
+  onDocumentUploaded,
+  onUploadingChange,
   reiniciarpantalla,
   usuarioFiles
 }) {
   const gContext = useContext(AppContext);
   const [imageFiles3, set_imageFiles3] = useState(false);
   useEffect(() => {
-    let t21 = usuarioFiles.find(e => e.type === "21");
-    if (t21?.dir) set_imageFiles3(`${config.apiUrl}${t21?.dir}`);
+    const recibo = usuarioFiles.find(e => e.type === "21");
+    set_imageFiles3(recibo?.dir ? `${config.apiUrl}${recibo.dir}` : false);
 
     // eslint-disable-next-line
-  }, []);
+  }, [usuarioFiles]);
   const [cargandoArchivo3, set_cargandoArchivo3] = useState(false);
   const [subidoArchivo3, set_subidoArchivo3] = useState(false);
   const [imagendata3, set_imagendata3] = useState(false);
-  function enviarArchivo3(e) {
-    let file = e.target.files[0];
-    set_imagendata3(URL.createObjectURL(e.target.files[0]));
+  const [errorArchivo3, set_errorArchivo3] = useState('');
+  async function enviarArchivo3(e) {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+
     const formData = new FormData();
     formData.append('file3', file);
     formData.append('sid', gContext.logeado?.token);
     set_cargandoArchivo3(true);
-    axios.post(`${config.apiUrl}/api/app/putProfileFile.php`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data'
+    set_errorArchivo3('');
+    onUploadingChange(true);
+    try {
+      const response = await axios.post(`${config.apiUrl}/api/app/putProfileFile.php`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      if (response.data?.status !== 'OK') {
+        throw new Error(response.data?.payload?.message || 'El servidor no confirmó la carga del recibo.');
       }
-    }).then(res => {
+
+      set_imagendata3(URL.createObjectURL(file));
+      set_subidoArchivo3(true);
+      onDocumentUploaded();
+      try {
+        await actualizarPerfil();
+      } catch {
+        set_errorArchivo3('El recibo se subió, pero no se pudo actualizar la vista del perfil. Cierra y vuelve a abrir el recibo para confirmar.');
+      }
+    } catch (error) {
+      set_errorArchivo3(error.response?.data?.payload?.message || error.message || 'No se pudo subir el recibo. Inténtalo nuevamente.');
+    } finally {
       set_cargandoArchivo3(false);
-      if (res.data.status === "ER") {}
-      // if(res.data.status === "ERS"){
-      //     localStorage.removeItem('arani_session_id');
-      //     gContext.set_logeado({estado: false, token: ''});
-      // }
-      if (res.data.status === "OK") {
-        set_subidoArchivo3(true);
-        // reiniciarpantalla();
-      }
-    }).catch(err => {});
+      onUploadingChange(false);
+      input.value = '';
+    }
   }
   return <Box>
         <Typography variant="h5" sx={{}}>Recibo público</Typography>
@@ -51,8 +67,8 @@ function FormEditFile3({
         <Typography variant="body2" sx={{
       textAlign: ''
     }}>
-            Sube una foto clara de un recibo público de <strong>(los últimos 6 meses)</strong> de cualquiera de las siguientes empresas: <strong>EEH, UMAPS, Aguas de San Pedro, servicios de cable TIGO, Claro y Cable Color</strong>.  
-            <br /> El recibo debe mostrar la dirección de su vivienda.  
+            Sube una foto clara de un recibo público de <strong>(los últimos 6 meses)</strong> de cualquiera de las siguientes empresas: <strong>EEH, UMAPS, Aguas de San Pedro, servicios de cable TIGO, Claro y Cable Color</strong>.
+            <br /> El recibo debe mostrar la dirección de su vivienda.
             <br />
             <br />
             <strong>Si el recibo no cumple las condiciones mencionadas no será aceptado</strong>
@@ -71,6 +87,7 @@ function FormEditFile3({
         }}>
                         Se subió correctamente
                     </Typography>}
+                    {errorArchivo3 && <Alert severity="error" sx={{ mb: 1 }}>{errorArchivo3}</Alert>}
                 {(subidoArchivo3 || imageFiles3) && <img className="imgprevperfil" src={imagendata3 || imageFiles3} alt="preview" style={{
           width: '100%',
           height: 'auto',
@@ -87,7 +104,7 @@ function FormEditFile3({
           height: 'auto',
           flexGrow: 1
         }} />
-          
+
             </Grid>
             <Grid item xs={12} sx={{
         display: 'flex',
@@ -95,10 +112,10 @@ function FormEditFile3({
         mt: 2
       }}>
                 <Button fullWidth disabled={cargandoArchivo3 || subidoArchivo3} variant="contained" component="label" startIcon={<span className="material-symbols-outlined">cloud_upload</span>}>
-            
+
                     {cargandoArchivo3 ? 'Subiendo...' : 'Subir recibo público'}
-                    <input hidden onChange={enviarArchivo3} accept="image/*" multiple type="file" />
-            
+                  <input hidden onChange={enviarArchivo3} accept="image/*" type="file" />
+
                 </Button>
             </Grid>
             <Grid item xs={12} sx={{
@@ -106,7 +123,7 @@ function FormEditFile3({
         justifyContent: 'center',
         mt: 2
       }}>
-                <Button onClick={reiniciarpantalla} sx={{
+                <Button onClick={cerrar || reiniciarpantalla} disabled={cargandoArchivo3} sx={{
           mt: 1,
           mr: 1
         }}>
