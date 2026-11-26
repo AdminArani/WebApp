@@ -1,18 +1,30 @@
 import { useEffect, useState } from 'react';
 import { DiditSdk } from '@didit-protocol/sdk-web';
 import { Alert, Button, Checkbox, CircularProgress, FormControlLabel, Stack, Typography } from '@mui/material';
-import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditMessage, postDidit } from '../funciones/diditApi';
+import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, getDiditMessage, postDidit } from '../funciones/diditApi';
 
 const pendingStatuses = ['Not Started', 'In Progress', 'Awaiting User', 'In Review'];
 
-function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialError = '' }) {
+function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttemptsUpdate, initialError = '', initialAttemptsRemaining = null }) {
   const [consent, setConsent] = useState(false);
   const [status, setStatus] = useState('checking');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(initialError);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(initialAttemptsRemaining);
+  const updateAttempts = data => {
+    const remaining = getDiditAttemptsRemaining(data);
+    if (remaining !== null) {
+      setAttemptsRemaining(remaining);
+      onAttemptsUpdate?.(remaining);
+    }
+  };
   const reportError = message => {
     setError(message);
     onError?.(message);
+  };
+  const closeDialog = () => {
+    if (error) onError?.(error);
+    onClose?.(error);
   };
 
   async function checkStatus(sessionId) {
@@ -20,12 +32,15 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
       sid,
       ...(sessionId ? { session_id: sessionId } : {})
     });
+    updateAttempts(data);
     const nextStatus = data?.verification_status;
     if (typeof nextStatus !== 'string') {
       throw new Error('El servidor no devolvió el estado de la verificación.');
     }
     setStatus(nextStatus);
     if (nextStatus === 'Approved') onApproved();
+    const failureMessage = getDiditFailureMessage(data);
+    if (failureMessage) reportError(failureMessage);
     return nextStatus;
   }
 
@@ -45,7 +60,10 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
         }
         if (!disposed) reportError('La verificación sigue pendiente. El envío de tus datos permanecerá bloqueado hasta recibir la decisión.');
       } catch (requestError) {
-        if (!disposed) reportError(getDiditMessage(requestError.response?.data, requestError.message));
+        if (!disposed) {
+          updateAttempts(requestError.responseData || requestError.response?.data);
+          reportError(getDiditMessage(requestError.responseData || requestError.response?.data, requestError.message));
+        }
       } finally {
         polling = false;
       }
@@ -56,7 +74,8 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
         const currentStatus = await checkStatus(sessionId);
         if (pendingStatuses.includes(currentStatus)) pollStatus();
       } catch (requestError) {
-        reportError(getDiditMessage(requestError.response?.data, requestError.message));
+        updateAttempts(requestError.responseData || requestError.response?.data);
+        reportError(getDiditMessage(requestError.responseData || requestError.response?.data, requestError.message));
         setStatus('Not Started');
       }
     };
@@ -86,6 +105,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
         consent: true,
         consent_text_version: 'didit-kyc-2026-10'
       });
+      updateAttempts(session);
       if (!session?.url || !session?.session_id) {
         throw new Error('El servidor no devolvió una sesión válida de verificación.');
       }
@@ -109,7 +129,8 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
       });
     } catch (requestError) {
       localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
-      reportError(getDiditMessage(requestError.response?.data, requestError.message));
+      updateAttempts(requestError.responseData || requestError.response?.data);
+      reportError(getDiditMessage(requestError.responseData || requestError.response?.data, requestError.message));
     } finally {
       setBusy(false);
     }
@@ -130,7 +151,11 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
       </Typography>
       {!approved && (
         <Alert severity="warning">
-          Importante: solo tienes 3 intentos para completar y enviar tus fotos de identidad. Revisa que haya buena iluminación y que el documento se vea completo antes de continuar.
+          {attemptsRemaining === 0
+            ? 'Alcanzaste el límite de 3 intentos. Ya no puedes iniciar otra verificación.'
+            : attemptsRemaining === null
+              ? 'Tienes un máximo de 3 intentos para completar la verificación. Revisa que el documento se vea completo y pertenezca a la misma persona.'
+              : `Te quedan ${attemptsRemaining} de 3 intentos. Revisa que el documento se vea completo y pertenezca a la misma persona.`}
         </Alert>
       )}
       {approved && <Alert severity="success">Identidad verificada correctamente.</Alert>}
@@ -139,7 +164,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
         <Alert severity="warning">Estado de verificación: {status}. Completa o reinicia el proceso para continuar.</Alert>
       )}
       {status === 'checking' && <CircularProgress size={24} />}
-      {!approved && (
+      {!approved && attemptsRemaining !== 0 && (
         <FormControlLabel
           control={<Checkbox checked={consent} onChange={event => setConsent(event.target.checked)} />}
           label="Autorizo a Arani a compartir mis datos de identidad con el servicio de verificación para realizar este proceso."
@@ -147,8 +172,8 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, initialEr
       )}
       {error && <Alert severity="error">{error}</Alert>}
       <Stack direction="row" spacing={1} justifyContent="flex-end">
-        <Button onClick={onClose} disabled={busy}>Cerrar</Button>
-        {!approved && (
+        <Button onClick={closeDialog} disabled={busy}>Cerrar</Button>
+        {!approved && attemptsRemaining !== 0 && (
           <Button variant="contained" onClick={startVerification} disabled={!consent || busy || status === 'checking'}>
             {busy ? 'Verificando...' : 'Iniciar verificación'}
           </Button>

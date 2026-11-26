@@ -34,7 +34,7 @@ import FormEditGradoEducativo from './componentes/formEditGradoEducativo.js';
 import FormCambiarClave from './componentes/cambiarClave.js';
 import FormCambiarBanco from './componentes/cambiarBanco.js';
 import DiditKyc from './componentes/DiditKyc';
-import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, postDidit } from './funciones/diditApi';
+import { DIDIT_ERROR_STORAGE_KEY, DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, getDiditMessage, postDidit } from './funciones/diditApi';
 import React from 'react';
 import MenuItem from "@mui/material/MenuItem";
 function Perfil() {
@@ -62,6 +62,9 @@ function Perfil() {
   const [pasoPerfil, set_pasoPerfil] = useState(returningFromDidit ? 6 : 0);
   const [mensajePasoIncompleto, set_mensajePasoIncompleto] = useState('');
   const [estadoDidit, set_estadoDidit] = useState('checking');
+  const [errorVerificacion, setErrorVerificacion] = useState(() => sessionStorage.getItem(DIDIT_ERROR_STORAGE_KEY)
+    || (returningFromDidit ? 'La verificación aún no está aprobada. Tu perfil no se ha enviado. Revisa el resultado e inténtalo de nuevo.' : ''));
+  const [diditAttemptsRemaining, setDiditAttemptsRemaining] = useState(null);
   // const [cargandoDatosPerfil, set_cargandoDatosPerfil] = useState(false);
 
   const navigate = useNavigate();
@@ -75,6 +78,15 @@ function Perfil() {
   const [errorMessage, setErrorMessage] = useState('');
   const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review'].includes(estadoDidit);
   const diditAprobado = estadoDidit === 'Approved';
+  const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|pertenece|titular|no coincide|no corresponde/i.test(estadoDidit);
+  const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
+    ? getDiditFailureMessage({ verification_status: estadoDidit })
+    : '');
+  const actualizarErrorVerificacion = message => {
+    setErrorVerificacion(message);
+    if (message) sessionStorage.setItem(DIDIT_ERROR_STORAGE_KEY, message);
+    else sessionStorage.removeItem(DIDIT_ERROR_STORAGE_KEY);
+  };
   const textoEstadoDidit = diditAprobado
     ? 'Verificada'
     : estadoDidit === 'checking'
@@ -88,7 +100,7 @@ function Perfil() {
             : `Verificación no aprobada: ${estadoDidit}`;
   const manejarDiditAprobado = () => {
     set_estadoDidit('Approved');
-    setErrorVerificacion('');
+    actualizarErrorVerificacion('');
     set_perfilModificado(true);
     set_openEditarCampos(false);
     set_moduloEditarActivo('');
@@ -103,18 +115,35 @@ function Perfil() {
         sid: gContext.logeado?.token,
         ...(sessionId ? { session_id: sessionId } : {})
       });
+      const attemptsRemaining = getDiditAttemptsRemaining(data);
+      if (attemptsRemaining !== null) setDiditAttemptsRemaining(attemptsRemaining);
       const status = data?.verification_status;
       if (typeof status === 'string') set_estadoDidit(status);
       if (status === 'Approved') {
         manejarDiditAprobado();
         return;
       }
+      const failureMessage = getDiditFailureMessage(data);
+      if (failureMessage) {
+        actualizarErrorVerificacion(failureMessage);
+        return;
+      }
       if (!['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status)) return;
       await new Promise(resolve => setTimeout(resolve, 5000));
     }
+    actualizarErrorVerificacion('No se pudo consultar el resultado de la verificación. Inténtalo de nuevo.');
+  };
+  const actualizarIntentosDidit = remaining => {
+    setDiditAttemptsRemaining(remaining);
   };
   useEffect(() => {
-    if (returningFromDidit) localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
+    if (returningFromDidit) {
+      localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
+      const returnMessage = sessionStorage.getItem(DIDIT_ERROR_STORAGE_KEY)
+        || 'La verificación aún no está aprobada. Tu perfil no se ha enviado. Revisa el resultado e inténtalo de nuevo.';
+      sessionStorage.setItem(DIDIT_ERROR_STORAGE_KEY, returnMessage);
+      setErrorVerificacion(currentError => currentError || returnMessage);
+    }
   }, [returningFromDidit]);
   useEffect(() => {
     if (returningFromDidit || !navigator.geolocation) return;
@@ -251,10 +280,20 @@ function Perfil() {
           sid: gContext.logeado?.token,
           ...(sessionId ? { session_id: sessionId } : {})
         });
+        const remaining = getDiditAttemptsRemaining(data);
+        if (remaining !== null) setDiditAttemptsRemaining(remaining);
         const status = data?.verification_status;
         if (typeof status === 'string' && !disposed) {
           if (status === 'Approved') manejarDiditAprobado();
-          else set_estadoDidit(status);
+          else {
+            set_estadoDidit(status);
+            const failureMessage = getDiditFailureMessage(data);
+            if (failureMessage) {
+              actualizarErrorVerificacion(failureMessage);
+            } else if (status === 'Not Started' && returningFromDidit) {
+              actualizarErrorVerificacion('No recibimos el resultado de tu verificación. Tu perfil no se ha enviado. Inténtalo de nuevo; si el error continúa, contacta a soporte.');
+            }
+          }
           if (sessionId && !['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status)) {
             set_openEditarCampos(false);
             set_moduloEditarActivo('');
@@ -266,7 +305,12 @@ function Perfil() {
           timer = setTimeout(checkDiditStatus, 5000);
         }
       } catch (error) {
-        if (!disposed) set_estadoDidit('Not Started');
+        if (!disposed) {
+          set_estadoDidit('Not Started');
+          actualizarErrorVerificacion(getDiditMessage(error.responseData || error.response?.data, error.message));
+          const remaining = getDiditAttemptsRemaining(error.responseData || error.response?.data);
+          if (remaining !== null) setDiditAttemptsRemaining(remaining);
+        }
       } finally {
         polling = false;
       }
@@ -351,7 +395,6 @@ function Perfil() {
   const [enviandoConfirmacionRevision, setEnviandoConfirmacionRevision] = useState(false);
   const [errorValidacion, setErrorValidacion] = useState('');
   const [errorConfirmacionRevision, setErrorConfirmacionRevision] = useState('');
-  const [errorVerificacion, setErrorVerificacion] = useState('');
   const handleClickOpen = () => {
     setOpen(true);
   };
@@ -1563,37 +1606,40 @@ function Perfil() {
                                   textAlign: 'center',
                                   gap: 1.5,
                                   p: { xs: 3, sm: 4 },
-                                  border: `1px solid ${errorVerificacion ? '#ef9a9a' : '#b6c8ef'}`,
+                                  border: `1px solid ${mensajeErrorIdentidad ? '#ef9a9a' : '#b6c8ef'}`,
                                   borderRadius: 1,
-                                  backgroundColor: errorVerificacion ? '#fff4f4' : '#f4f7ff'
+                                  backgroundColor: mensajeErrorIdentidad ? '#fff4f4' : '#f4f7ff'
                                 }}>
-                                  {errorVerificacion
+                                  {mensajeErrorIdentidad
                                     ? <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '3rem', color: '#d32f2f' }}>error</span>
                                     : diditPendiente
                                       ? <CircularProgress size={32} />
                                       : <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '3rem', color: '#3157a4' }}>verified_user</span>}
-                                  <Typography variant="h6" sx={{ fontWeight: 700, color: errorVerificacion ? '#b71c1c' : 'inherit' }}>
-                                    {errorVerificacion ? 'No se pudo completar la verificación' : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
+                                  <Typography variant="h6" sx={{ fontWeight: 700, color: mensajeErrorIdentidad ? '#b71c1c' : 'inherit' }}>
+                                    {mensajeErrorIdentidad ? 'No se pudo verificar tu identidad' : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
                                   </Typography>
-                                  <Typography variant="body2" role={errorVerificacion ? 'alert' : undefined} sx={{ maxWidth: 480, color: errorVerificacion ? '#b71c1c' : 'inherit' }}>
-                                    {errorVerificacion || (diditPendiente
+                                  <Typography variant="body2" role={mensajeErrorIdentidad ? 'alert' : undefined} sx={{ maxWidth: 480, color: mensajeErrorIdentidad ? '#b71c1c' : 'inherit' }}>
+                                    {mensajeErrorIdentidad || (diditPendiente
                                       ? 'Estamos esperando el resultado. Puedes continuar cuando recibamos la respuesta.'
                                       : 'Autoriza el proceso y sigue las instrucciones para tomar y enviar tus fotos de identidad.')}
                                   </Typography>
+                                  {diditAttemptsRemaining !== null && !diditAprobado && <Typography variant="body2" sx={{ color: diditAttemptsRemaining === 0 ? '#b71c1c' : 'text.secondary' }}>
+                                    {diditAttemptsRemaining === 0 ? 'Intentos disponibles: 0 de 3.' : `Intentos disponibles: ${diditAttemptsRemaining} de 3.`}
+                                  </Typography>}
                                   <Button
                                     id="campo-Verificación de identidad"
                                     variant="contained"
                                     size="large"
-                                    disabled={diditPendiente && !errorVerificacion}
+                                    disabled={(diditPendiente && !mensajeErrorIdentidad) || diditAttemptsRemaining === 0}
                                     onClick={() => {
-                                      setErrorVerificacion('');
+                                      actualizarErrorVerificacion('');
                                       set_moduloEditarActivo('didit');
                                       set_openEditarCampos(true);
                                     }}
                                     startIcon={<span className="material-symbols-outlined">photo_camera</span>}
                                     sx={{ mt: 1, px: 3, py: 1.25, fontWeight: 700 }}
                                   >
-                                    {errorVerificacion ? 'Reintentar verificación' : 'Iniciar verificación'}
+                                    {diditAttemptsRemaining === 0 ? 'Intentos agotados' : mensajeErrorIdentidad ? 'Reintentar verificación' : 'Iniciar verificación'}
                                   </Button>
                                 </Box>
                               </Grid>
@@ -1799,7 +1845,7 @@ function Perfil() {
                         {moduloEditarActivo === 'banco' && <FormCambiarBanco cerrar={() => {
             set_openEditarCampos(false);
           }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} apiCamposConstructor={apiCamposConstructor} usuarioDetalle={usuarioDetalle} />}
-                        {moduloEditarActivo === 'didit' && <DiditKyc sid={gContext.logeado?.token} onApproved={manejarDiditAprobado} onFlowComplete={sessionId => {
+                        {moduloEditarActivo === 'didit' && <DiditKyc sid={gContext.logeado?.token} onApproved={manejarDiditAprobado} initialAttemptsRemaining={diditAttemptsRemaining} onAttemptsUpdate={actualizarIntentosDidit} onFlowComplete={sessionId => {
             set_openEditarCampos(false);
             set_moduloEditarActivo('');
             set_pasoPerfil(6);
@@ -1808,12 +1854,11 @@ function Perfil() {
               console.error('No se pudo consultar el resultado de Didit:', error);
             });
           }} initialError={errorVerificacion} onError={message => {
-            setErrorVerificacion(message);
+            actualizarErrorVerificacion(message);
+          }} onClose={message => {
             if (message) {
-              set_openEditarCampos(false);
-              set_moduloEditarActivo('');
+              actualizarErrorVerificacion(message);
             }
-          }} onClose={() => {
             set_openEditarCampos(false);
           }} />}
                         {moduloEditarActivo === 'posiciontrabajo' && <FormEditWorkplacePosition cerrar={() => {
