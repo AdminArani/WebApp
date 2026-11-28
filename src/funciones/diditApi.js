@@ -7,6 +7,17 @@ export const DIDIT_SESSION_STORAGE_KEY = 'arani_didit_session_id';
 export const DIDIT_RETURN_PATH_KEY = 'arani_didit_return_path';
 export const DIDIT_ERROR_STORAGE_KEY = 'arani_didit_error';
 
+export const DIDIT_STATUSES = ['Not Started', 'In Progress', 'In Review', 'Awaiting User', 'Approved', 'Declined', 'Resubmitted', 'Expired', 'Kyc Expired'];
+
+export function interpretDiditStatus(data) {
+  const rawStatus = data?.didit_status ?? data?.verification_status;
+  const identityMatches = data?.identity_matches === true ? true : data?.identity_matches === false ? false : null;
+  const status = DIDIT_STATUSES.includes(rawStatus) ? rawStatus : null;
+  const approved = status === 'Approved' && identityMatches === true;
+  const effectiveStatus = identityMatches === false ? 'Declined' : status;
+  return { status, effectiveStatus, identityMatches, approved };
+}
+
 export function getDiditMessage(data, fallback = 'No se pudo completar la verificación.') {
   const message = data?.payload?.data?.message
     || data?.payload?.message
@@ -23,7 +34,7 @@ export function getDiditFailureMessage(data) {
   const details = data?.payload?.data || data?.payload || data;
   const rawStatus = String(details?.verification_status || details?.status || '');
   const status = rawStatus.toLowerCase();
-  const failurePattern = /declin|reject|fail|mismatch|expired|invalid identity|no pertenece|pertenece|titular|no coincide|no corresponde/;
+  const failurePattern = /declin|reject|fail|mismatch|expired|invalid identity|no pertenece|no coincide|no corresponde/;
   const reasonFields = [details?.code, details?.reason, details?.decline_reason, details?.message, details?.error_description]
     .filter(Boolean);
   const reason = reasonFields.join(' ').toLowerCase();
@@ -32,7 +43,7 @@ export function getDiditFailureMessage(data) {
   const descriptiveStatus = rawStatus.length > 18 && failurePattern.test(status)
     ? rawStatus
     : '';
-  const fallback = /mismatch|invalid identity|no pertenece|pertenece|titular|no coincide|no corresponde/.test(`${status} ${reason}`)
+  const fallback = /mismatch|invalid identity|no pertenece|no coincide|no corresponde/.test(`${status} ${reason}`)
     ? 'La identidad no coincide con el titular de la cuenta. Verifica los datos e inténtalo de nuevo.'
     : 'La verificación no fue aprobada. Revisa los datos de identidad e inténtalo de nuevo.';
   const failureMessage = descriptiveStatus
@@ -67,8 +78,9 @@ export function getDiditAttemptsRemaining(data) {
   return null;
 }
 
-export async function postDidit(endpoint, body) {
+export async function postDidit(endpoint, body, options = {}) {
   const response = await axios.post(`${diditBaseUrl}/${endpoint}.php`, body, {
+    signal: options.signal,
     withCredentials: true,
     headers: { 'Content-Type': 'application/json' }
   });
@@ -79,5 +91,8 @@ export async function postDidit(endpoint, body) {
     throw error;
   }
 
-  return response.data?.payload?.data;
+  if (!response.data?.payload?.data || typeof response.data.payload.data !== 'object') {
+    throw new Error('El servidor no devolvió datos de verificación válidos.');
+  }
+  return response.data.payload.data;
 }

@@ -34,7 +34,7 @@ import FormEditGradoEducativo from './componentes/formEditGradoEducativo.js';
 import FormCambiarClave from './componentes/cambiarClave.js';
 import FormCambiarBanco from './componentes/cambiarBanco.js';
 import DiditKyc from './componentes/DiditKyc';
-import { DIDIT_ERROR_STORAGE_KEY, DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, getDiditMessage, postDidit } from './funciones/diditApi';
+import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, interpretDiditStatus, postDidit } from './funciones/diditApi';
 import React from 'react';
 import MenuItem from "@mui/material/MenuItem";
 function Perfil() {
@@ -62,12 +62,21 @@ function Perfil() {
   const [pasoPerfil, set_pasoPerfil] = useState(returningFromDidit ? 6 : 0);
   const [mensajePasoIncompleto, set_mensajePasoIncompleto] = useState('');
   const [estadoDidit, set_estadoDidit] = useState('checking');
-  const [errorVerificacion, setErrorVerificacion] = useState(() => sessionStorage.getItem(DIDIT_ERROR_STORAGE_KEY)
-    || (returningFromDidit ? 'La verificación aún no está aprobada. Tu perfil no se ha enviado. Revisa el resultado e inténtalo de nuevo.' : ''));
+  const [identityMatches, setIdentityMatches] = useState(null);
+  const [errorVerificacion, setErrorVerificacion] = useState('');
   const [diditAttemptsRemaining, setDiditAttemptsRemaining] = useState(null);
+  const [diditCanRetry, setDiditCanRetry] = useState(null);
+  const [revisionDidit, setRevisionDidit] = useState(0);
+  const envioActivo = useRef(false);
+  const validacionActiva = useRef(false);
+  const solicitudesPerfil = useRef(new AbortController());
   // const [cargandoDatosPerfil, set_cargandoDatosPerfil] = useState(false);
 
   const navigate = useNavigate();
+  useEffect(() => {
+    solicitudesPerfil.current = new AbortController();
+    return () => solicitudesPerfil.current.abort();
+  }, []);
   const crearSnapshotPerfil = (data, files) => JSON.stringify({
     data,
     files: (Array.isArray(files) ? files : [])
@@ -76,16 +85,14 @@ function Perfil() {
   });
   const [showAplicarLink, setShowAplicarLink] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review'].includes(estadoDidit);
-  const diditAprobado = estadoDidit === 'Approved';
-  const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|pertenece|titular|no coincide|no corresponde/i.test(estadoDidit);
+  const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(estadoDidit);
+  const diditAprobado = estadoDidit === 'Approved' && identityMatches === true;
+  const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|no coincide|no corresponde/i.test(estadoDidit);
   const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
     ? getDiditFailureMessage({ verification_status: estadoDidit })
     : '');
   const actualizarErrorVerificacion = message => {
     setErrorVerificacion(message);
-    if (message) sessionStorage.setItem(DIDIT_ERROR_STORAGE_KEY, message);
-    else sessionStorage.removeItem(DIDIT_ERROR_STORAGE_KEY);
   };
   const textoEstadoDidit = diditAprobado
     ? 'Verificada'
@@ -100,6 +107,7 @@ function Perfil() {
             : `Verificación no aprobada: ${estadoDidit}`;
   const manejarDiditAprobado = () => {
     set_estadoDidit('Approved');
+    setIdentityMatches(true);
     actualizarErrorVerificacion('');
     set_perfilModificado(true);
     set_openEditarCampos(false);
@@ -109,40 +117,12 @@ function Perfil() {
       sessionStorage.removeItem(DIDIT_SESSION_STORAGE_KEY);
     }
   };
-  const esperarResultadoDidit = async sessionId => {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      const data = await postDidit('status', {
-        sid: gContext.logeado?.token,
-        ...(sessionId ? { session_id: sessionId } : {})
-      });
-      const attemptsRemaining = getDiditAttemptsRemaining(data);
-      if (attemptsRemaining !== null) setDiditAttemptsRemaining(attemptsRemaining);
-      const status = data?.verification_status;
-      if (typeof status === 'string') set_estadoDidit(status);
-      if (status === 'Approved') {
-        manejarDiditAprobado();
-        return;
-      }
-      const failureMessage = getDiditFailureMessage(data);
-      if (failureMessage) {
-        actualizarErrorVerificacion(failureMessage);
-        return;
-      }
-      if (!['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status)) return;
-      await new Promise(resolve => setTimeout(resolve, 5000));
-    }
-    actualizarErrorVerificacion('No se pudo consultar el resultado de la verificación. Inténtalo de nuevo.');
-  };
   const actualizarIntentosDidit = remaining => {
     setDiditAttemptsRemaining(remaining);
   };
   useEffect(() => {
     if (returningFromDidit) {
       localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
-      const returnMessage = sessionStorage.getItem(DIDIT_ERROR_STORAGE_KEY)
-        || 'La verificación aún no está aprobada. Tu perfil no se ha enviado. Revisa el resultado e inténtalo de nuevo.';
-      sessionStorage.setItem(DIDIT_ERROR_STORAGE_KEY, returnMessage);
-      setErrorVerificacion(currentError => currentError || returnMessage);
     }
   }, [returningFromDidit]);
   useEffect(() => {
@@ -271,43 +251,54 @@ function Perfil() {
     let polling = false;
     let attempts = 0;
     let timer;
+    const controller = new AbortController();
     const sessionId = sessionStorage.getItem(DIDIT_SESSION_STORAGE_KEY);
     const checkDiditStatus = async () => {
       if (disposed || polling) return;
       polling = true;
       try {
         const data = await postDidit('status', {
-          sid: gContext.logeado?.token,
-          ...(sessionId ? { session_id: sessionId } : {})
-        });
+          sid: gContext.logeado?.token
+        }, { signal: controller.signal });
+        if (disposed) return;
         const remaining = getDiditAttemptsRemaining(data);
         if (remaining !== null) setDiditAttemptsRemaining(remaining);
-        const status = data?.verification_status;
-        if (typeof status === 'string' && !disposed) {
-          if (status === 'Approved') manejarDiditAprobado();
+        setDiditCanRetry(typeof data.can_retry === 'boolean' ? data.can_retry : null);
+        const result = interpretDiditStatus(data);
+        const status = result.effectiveStatus;
+        if (!disposed) {
+          setIdentityMatches(result.identityMatches);
+          if (result.approved) manejarDiditAprobado();
           else {
-            set_estadoDidit(status);
+            set_estadoDidit(status || 'unknown');
             const failureMessage = getDiditFailureMessage(data);
-            if (failureMessage) {
+            if (result.identityMatches === false) {
+              actualizarErrorVerificacion('La identidad capturada no corresponde con el titular de la cuenta.');
+            } else if (failureMessage) {
               actualizarErrorVerificacion(failureMessage);
-            } else if (status === 'Not Started' && returningFromDidit) {
-              actualizarErrorVerificacion('No recibimos el resultado de tu verificación. Tu perfil no se ha enviado. Inténtalo de nuevo; si el error continúa, contacta a soporte.');
+            } else if (status === 'Approved' && result.identityMatches === null) {
+              actualizarErrorVerificacion('Todavía no se puede confirmar que la identidad corresponda al titular.');
+            } else {
+              actualizarErrorVerificacion('');
             }
           }
-          if (sessionId && !['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status)) {
+          if (sessionId && !['Not Started', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(status)) {
             set_openEditarCampos(false);
             set_moduloEditarActivo('');
             set_pasoPerfil(6);
           }
         }
-        if (sessionId && ['Not Started', 'In Progress', 'Awaiting User', 'In Review'].includes(status) && attempts < 60) {
+        if ((['In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(status)
+          || (status === 'Approved' && result.identityMatches === null)
+          || (sessionId && status === 'Not Started')) && attempts < 60) {
           attempts += 1;
           timer = setTimeout(checkDiditStatus, 5000);
         }
       } catch (error) {
         if (!disposed) {
-          set_estadoDidit('Not Started');
-          actualizarErrorVerificacion(getDiditMessage(error.responseData || error.response?.data, error.message));
+          set_estadoDidit('unknown');
+          setIdentityMatches(null);
+          actualizarErrorVerificacion('No se pudo consultar la verificación por un problema técnico. Inténtalo de nuevo.');
           const remaining = getDiditAttemptsRemaining(error.responseData || error.response?.data);
           if (remaining !== null) setDiditAttemptsRemaining(remaining);
         }
@@ -323,12 +314,13 @@ function Perfil() {
     document.addEventListener('visibilitychange', refreshOnReturn);
     return () => {
       disposed = true;
+      controller.abort();
       clearTimeout(timer);
       window.removeEventListener('focus', refreshOnReturn);
       document.removeEventListener('visibilitychange', refreshOnReturn);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [gContext.logeado?.token, revisionDidit]);
   function reiniciarpantalla() {
     set_openterminarreg(false);
     set_openEditarCampos(false);
@@ -403,7 +395,7 @@ function Perfil() {
   };
   const tieneTodosCamposObligatoriosHechos = () => {
     if (usuarioDetalle.income_status && usuarioDetalle.bank && usuarioDetalle.marital_status && parseInt(usuarioDetalle.income) >= 1 && usuarioDetalle.home_status && usuarioDetalle.region && usuarioDetalle.county && usuarioDetalle.city && usuarioDetalle.dependents &&
-    (usuarioDetalle.dependents <= 0 || usuarioDetalle.dependents_who) && usuarioDetalle.education && usuarioDetalle.workplace && usuarioDetalle.workplace_position && usuarioDetalle.work_region && usuarioDetalle.work_county && usuarioDetalle.workplace_address && usuarioDetalle.work_experience && usuarioDetalle.ref_tipo_per && usuarioDetalle.ref_nom_per && usuarioDetalle.ref_tel_per && usuarioDetalle.ref_correo_per && usuarioDetalle.ref_tipo_lab && usuarioDetalle.ref_nom_lab && usuarioDetalle.ref_tel_lab && usuarioDetalle.ref_correo_lab && estadoDidit === 'Approved') {
+    (usuarioDetalle.dependents <= 0 || usuarioDetalle.dependents_who) && usuarioDetalle.education && usuarioDetalle.workplace && usuarioDetalle.workplace_position && usuarioDetalle.work_region && usuarioDetalle.work_county && usuarioDetalle.workplace_address && usuarioDetalle.work_experience && usuarioDetalle.ref_tipo_per && usuarioDetalle.ref_nom_per && usuarioDetalle.ref_tel_per && usuarioDetalle.ref_correo_per && usuarioDetalle.ref_tipo_lab && usuarioDetalle.ref_nom_lab && usuarioDetalle.ref_tel_lab && usuarioDetalle.ref_correo_lab && diditAprobado) {
       return true;
     } else {
       return false;
@@ -436,7 +428,7 @@ function Perfil() {
     if (!usuarioDetalle.ref_nom_lab) camposFaltantes.push('Nombre de referencia laboral');
     if (!usuarioDetalle.ref_tel_lab) camposFaltantes.push('Teléfono de referencia laboral');
     if (!usuarioDetalle.ref_correo_lab) camposFaltantes.push('Correo de referencia laboral');
-    if (estadoDidit !== 'Approved') camposFaltantes.push('Verificación de identidad');
+    if (!diditAprobado) camposFaltantes.push('Verificación de identidad');
     return camposFaltantes;
   };
   const camposObligatoriosTotales = 28 + (usuarioDetalle.dependents > 0 ? 1 : 0);
@@ -524,6 +516,8 @@ function Perfil() {
     }
   }, [pasoPerfil]);
   const confirmarValidacionPerfil = async () => {
+    if (validacionActiva.current) return;
+    validacionActiva.current = true;
     setEnviandoValidacion(true);
     setErrorValidacion('');
     const requestBody = {
@@ -535,11 +529,11 @@ function Perfil() {
         education: usuarioDetalle.education,
         workType: usuarioDetalle.income_status,
         documentsUploaded: 1,
-        selfieValidationPassed: estadoDidit === 'Approved' ? 1 : 0,
+        selfieValidationPassed: diditAprobado ? 1 : 0,
         rpValidationPassed: 1,
         rpTime: 1,
         referralsUploaded: 1,
-        identityValidationPassed: estadoDidit === 'Approved' ? 1 : 0,
+        identityValidationPassed: diditAprobado ? 1 : 0,
         bankAccountValid: 1
       }
     };
@@ -563,14 +557,16 @@ function Perfil() {
     try {
       const diditData = await postDidit('status', {
         sid: gContext.logeado?.token
-      });
-      const diditStatus = diditData?.verification_status;
-      set_estadoDidit(typeof diditStatus === 'string' ? diditStatus : 'Not Started');
-      if (diditStatus !== 'Approved') {
+      }, { signal: solicitudesPerfil.current.signal });
+      const resultadoIdentidad = interpretDiditStatus(diditData);
+      set_estadoDidit(resultadoIdentidad.effectiveStatus || 'unknown');
+      setIdentityMatches(resultadoIdentidad.identityMatches);
+      if (!resultadoIdentidad.approved) {
         throw new Error('La verificación de identidad todavía no está aprobada.');
       }
 
       const response = await axios.post(`${config.apiUrl}/api/DecisionRules/sendRule.php`, requestBody, {
+        signal: solicitudesPerfil.current.signal,
         timeout: 0,
         headers: {
           Authorization: "XQRajfkf11HO01h1JhaYLeMLuZ3qkQLaGAUrowEidQqcgEFhYv4V4rk7Xsi5Q9bh",
@@ -587,6 +583,7 @@ function Perfil() {
       }
 
       const updateResponse = await axios.request({
+        signal: solicitudesPerfil.current.signal,
         url: `${config.apiUrl}/api/app/putProfile.php`,
         method: "post",
         timeout: 0,
@@ -608,10 +605,13 @@ function Perfil() {
       console.error("Error al completar la validación del perfil:", error);
       setErrorValidacion("No se pudo completar la validación. Revisa tu conexión e inténtalo de nuevo.");
     } finally {
+      validacionActiva.current = false;
       setEnviandoValidacion(false);
     }
   };
   const finalizarEnvioRevision = async () => {
+    if (envioActivo.current) return;
+    envioActivo.current = true;
     setEnviandoConfirmacionRevision(true);
     setErrorConfirmacionRevision('');
     set_datosEnviadosArevision(false);
@@ -621,8 +621,11 @@ function Perfil() {
     try {
       const diditData = await postDidit('status', {
         sid: gContext.logeado?.token
-      });
-      if (diditData?.verification_status !== 'Approved') {
+      }, { signal: solicitudesPerfil.current.signal });
+      const resultadoIdentidad = interpretDiditStatus(diditData);
+      set_estadoDidit(resultadoIdentidad.effectiveStatus || 'unknown');
+      setIdentityMatches(resultadoIdentidad.identityMatches);
+      if (!resultadoIdentidad.approved) {
         setErrorConfirmacionRevision('Debes completar la verificación de identidad antes de enviar tu perfil.');
         setSuccessDialogOpen(false);
         set_pasoPerfil(6);
@@ -630,6 +633,7 @@ function Perfil() {
       }
 
       const response = await axios.request({
+        signal: solicitudesPerfil.current.signal,
         url: `${config.apiUrl}/api/app/send_confirmdata.php`,
         method: "post",
         timeout: 0,
@@ -640,8 +644,10 @@ function Perfil() {
       });
 
       if (response.data.status !== "OK") {
-        if (response.data?.payload?.code === 'DIDIT_NOT_APPROVED') {
-          setErrorConfirmacionRevision(response.data.payload.message || 'Debes completar la verificación de identidad antes de enviar tu perfil.');
+        if (response.data?.payload?.code === 'DIDIT_NOT_APPROVED' || response.data?.code === 'DIDIT_NOT_APPROVED') {
+          set_estadoDidit('unknown');
+          setIdentityMatches(null);
+          setErrorConfirmacionRevision(response.data?.payload?.message || response.data?.message || 'Debes completar la verificación de identidad antes de enviar tu perfil.');
           setSuccessDialogOpen(false);
           set_pasoPerfil(6);
           return;
@@ -654,10 +660,17 @@ function Perfil() {
       navigate("/");
     } catch (error) {
       console.error("Error al enviar los datos a revisión:", error);
-      const mensajeServidor = error.response?.data?.payload?.message || error.response?.data?.message;
-      setErrorConfirmacionRevision(mensajeServidor || error.message || "No se pudo finalizar el envío. Inténtalo de nuevo.");
+      const errorServidor = error.response?.data;
+      if (errorServidor?.payload?.code === 'DIDIT_NOT_APPROVED' || errorServidor?.code === 'DIDIT_NOT_APPROVED') {
+        set_estadoDidit('unknown');
+        setIdentityMatches(null);
+        setErrorConfirmacionRevision('La verificación de identidad aún no está aprobada.');
+      } else {
+        setErrorConfirmacionRevision(errorServidor?.payload?.message || errorServidor?.message || 'No se pudo finalizar el envío. Inténtalo de nuevo.');
+      }
       setSuccessDialogOpen(false);
     } finally {
+      envioActivo.current = false;
       setEnviandoConfirmacionRevision(false);
     }
   };
@@ -1616,7 +1629,7 @@ function Perfil() {
                                       ? <CircularProgress size={32} />
                                       : <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '3rem', color: '#3157a4' }}>verified_user</span>}
                                   <Typography variant="h6" sx={{ fontWeight: 700, color: mensajeErrorIdentidad ? '#b71c1c' : 'inherit' }}>
-                                    {mensajeErrorIdentidad ? 'No se pudo verificar tu identidad' : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
+                                    {mensajeErrorIdentidad ? (estadoDidit === 'unknown' ? 'No se pudo consultar la verificación' : 'No se pudo verificar tu identidad') : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
                                   </Typography>
                                   <Typography variant="body2" role={mensajeErrorIdentidad ? 'alert' : undefined} sx={{ maxWidth: 480, color: mensajeErrorIdentidad ? '#b71c1c' : 'inherit' }}>
                                     {mensajeErrorIdentidad || (diditPendiente
@@ -1630,8 +1643,13 @@ function Perfil() {
                                     id="campo-Verificación de identidad"
                                     variant="contained"
                                     size="large"
-                                    disabled={(diditPendiente && !mensajeErrorIdentidad) || diditAttemptsRemaining === 0}
+                                    disabled={diditPendiente || (estadoDidit !== 'unknown' && (diditAttemptsRemaining === 0 || diditCanRetry === false)) || (estadoDidit === 'Approved' && identityMatches === null)}
                                     onClick={() => {
+                                      if (estadoDidit === 'unknown') {
+                                        set_estadoDidit('checking');
+                                        setRevisionDidit(value => value + 1);
+                                        return;
+                                      }
                                       actualizarErrorVerificacion('');
                                       set_moduloEditarActivo('didit');
                                       set_openEditarCampos(true);
@@ -1639,7 +1657,7 @@ function Perfil() {
                                     startIcon={<span className="material-symbols-outlined">photo_camera</span>}
                                     sx={{ mt: 1, px: 3, py: 1.25, fontWeight: 700 }}
                                   >
-                                    {diditAttemptsRemaining === 0 ? 'Intentos agotados' : mensajeErrorIdentidad ? 'Reintentar verificación' : 'Iniciar verificación'}
+                                    {estadoDidit === 'unknown' ? 'Consultar estado' : diditAttemptsRemaining === 0 ? 'Intentos agotados' : diditCanRetry === false ? 'Reintento no disponible' : mensajeErrorIdentidad ? 'Reintentar verificación' : 'Iniciar verificación'}
                                   </Button>
                                 </Box>
                               </Grid>
@@ -1845,14 +1863,13 @@ function Perfil() {
                         {moduloEditarActivo === 'banco' && <FormCambiarBanco cerrar={() => {
             set_openEditarCampos(false);
           }} usuarioFiles={usuarioFiles} reiniciarpantalla={reiniciarpantalla} apiCamposConstructor={apiCamposConstructor} usuarioDetalle={usuarioDetalle} />}
-                        {moduloEditarActivo === 'didit' && <DiditKyc sid={gContext.logeado?.token} onApproved={manejarDiditAprobado} initialAttemptsRemaining={diditAttemptsRemaining} onAttemptsUpdate={actualizarIntentosDidit} onFlowComplete={sessionId => {
+                        {moduloEditarActivo === 'didit' && <DiditKyc sid={gContext.logeado?.token} onApproved={() => setRevisionDidit(value => value + 1)} initialAttemptsRemaining={diditAttemptsRemaining} onAttemptsUpdate={actualizarIntentosDidit} onFlowComplete={() => {
             set_openEditarCampos(false);
             set_moduloEditarActivo('');
             set_pasoPerfil(6);
             set_mensajePasoIncompleto('');
-            esperarResultadoDidit(sessionId).catch(error => {
-              console.error('No se pudo consultar el resultado de Didit:', error);
-            });
+            set_estadoDidit('checking');
+            setRevisionDidit(value => value + 1);
           }} initialError={errorVerificacion} onError={message => {
             actualizarErrorVerificacion(message);
           }} onClose={message => {

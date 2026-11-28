@@ -1,16 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DiditSdk } from '@didit-protocol/sdk-web';
 import { Alert, Button, Checkbox, CircularProgress, FormControlLabel, Stack, Typography } from '@mui/material';
-import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, getDiditMessage, postDidit } from '../funciones/diditApi';
+import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, getDiditMessage, interpretDiditStatus, postDidit } from '../funciones/diditApi';
 
-const pendingStatuses = ['Not Started', 'In Progress', 'Awaiting User', 'In Review'];
+const pendingStatuses = ['In Progress', 'Awaiting User', 'In Review', 'Resubmitted'];
+const retryStatuses = ['Not Started', 'Declined', 'Expired', 'Kyc Expired'];
 
 function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttemptsUpdate, initialError = '', initialAttemptsRemaining = null }) {
   const [consent, setConsent] = useState(false);
   const [status, setStatus] = useState('checking');
+  const [identityMatches, setIdentityMatches] = useState(null);
   const [busy, setBusy] = useState(false);
+  const activeRequest = useRef(false);
+  const controller = useRef(null);
   const [error, setError] = useState(initialError);
   const [attemptsRemaining, setAttemptsRemaining] = useState(initialAttemptsRemaining);
+  const [canRetry, setCanRetry] = useState(null);
   const updateAttempts = data => {
     const remaining = getDiditAttemptsRemaining(data);
     if (remaining !== null) {
@@ -27,34 +32,37 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
     onClose?.(error);
   };
 
-  async function checkStatus(sessionId) {
+  async function checkStatus() {
     const data = await postDidit('status', {
-      sid,
-      ...(sessionId ? { session_id: sessionId } : {})
-    });
+      sid
+    }, { signal: controller.current?.signal });
     updateAttempts(data);
-    const nextStatus = data?.verification_status;
-    if (typeof nextStatus !== 'string') {
+    setCanRetry(typeof data.can_retry === 'boolean' ? data.can_retry : null);
+    const result = interpretDiditStatus(data);
+    const nextStatus = result.effectiveStatus;
+    if (!result.status) {
       throw new Error('El servidor no devolvió el estado de la verificación.');
     }
     setStatus(nextStatus);
-    if (nextStatus === 'Approved') onApproved();
-    const failureMessage = getDiditFailureMessage(data);
+    setIdentityMatches(result.identityMatches);
+    if (result.approved) onApproved();
+    const failureMessage = result.identityMatches === false
+      ? 'La identidad capturada no corresponde con el titular de la cuenta.'
+      : getDiditFailureMessage(data);
     if (failureMessage) reportError(failureMessage);
     return nextStatus;
   }
 
   useEffect(() => {
+    controller.current = new AbortController();
     let polling = false;
     let disposed = false;
-    const sessionId = sessionStorage.getItem(DIDIT_SESSION_STORAGE_KEY);
-
     const pollStatus = async () => {
       if (polling || disposed) return;
       polling = true;
       try {
         for (let attempt = 0; attempt < 30 && !disposed; attempt += 1) {
-          const currentStatus = await checkStatus(sessionId);
+          const currentStatus = await checkStatus();
           if (!pendingStatuses.includes(currentStatus)) return;
           await new Promise(resolve => setTimeout(resolve, 4000));
         }
@@ -71,12 +79,14 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
 
     const refreshStatus = async () => {
       try {
-        const currentStatus = await checkStatus(sessionId);
+        const currentStatus = await checkStatus();
         if (pendingStatuses.includes(currentStatus)) pollStatus();
       } catch (requestError) {
-        updateAttempts(requestError.responseData || requestError.response?.data);
-        reportError(getDiditMessage(requestError.responseData || requestError.response?.data, requestError.message));
-        setStatus('Not Started');
+        if (!disposed) {
+          updateAttempts(requestError.responseData || requestError.response?.data);
+          reportError('No se pudo consultar la verificación por un problema técnico. Inténtalo de nuevo.');
+          setStatus('unknown');
+        }
       }
     };
 
@@ -89,6 +99,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
     document.addEventListener('visibilitychange', handleReturn);
     return () => {
       disposed = true;
+      controller.current?.abort();
       window.removeEventListener('focus', handleReturn);
       document.removeEventListener('visibilitychange', handleReturn);
     };
@@ -97,6 +108,8 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
   }, []);
 
   async function startVerification() {
+    if (activeRequest.current || !retryStatuses.includes(status) || attemptsRemaining === 0 || canRetry === false) return;
+    activeRequest.current = true;
     setBusy(true);
     reportError('');
     try {
@@ -104,7 +117,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
         sid,
         consent: true,
         consent_text_version: 'didit-kyc-2026-10'
-      });
+      }, { signal: controller.current?.signal });
       updateAttempts(session);
       if (!session?.url || !session?.session_id) {
         throw new Error('El servidor no devolvió una sesión válida de verificación.');
@@ -130,8 +143,9 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
     } catch (requestError) {
       localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
       updateAttempts(requestError.responseData || requestError.response?.data);
-      reportError(getDiditMessage(requestError.responseData || requestError.response?.data, requestError.message));
+      if (!controller.current?.signal.aborted) reportError(getDiditMessage(requestError.responseData || requestError.response?.data, 'No se pudo iniciar la verificación por un problema técnico. Inténtalo de nuevo.'));
     } finally {
+      activeRequest.current = false;
       setBusy(false);
     }
   }
@@ -140,8 +154,8 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
     if (initialError) setError(initialError);
   }, [initialError]);
 
-  const approved = status === 'Approved';
-  const pending = ['In Progress', 'Awaiting User', 'In Review'].includes(status);
+  const approved = status === 'Approved' && identityMatches === true;
+  const pending = pendingStatuses.includes(status) || (status === 'Approved' && identityMatches === null);
 
   return (
     <Stack spacing={2}>
@@ -159,6 +173,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
         </Alert>
       )}
       {approved && <Alert severity="success">Identidad verificada correctamente.</Alert>}
+      {status === 'Approved' && identityMatches === null && <Alert severity="warning">Todavía no se puede confirmar que la identidad corresponda al titular.</Alert>}
       {!approved && pending && <Alert severity="info">Estado de verificación: {status}.</Alert>}
       {!approved && !pending && status !== 'checking' && status !== 'Not Started' && (
         <Alert severity="warning">Estado de verificación: {status}. Completa o reinicia el proceso para continuar.</Alert>
@@ -174,7 +189,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
       <Stack direction="row" spacing={1} justifyContent="flex-end">
         <Button onClick={closeDialog} disabled={busy}>Cerrar</Button>
         {!approved && attemptsRemaining !== 0 && (
-          <Button variant="contained" onClick={startVerification} disabled={!consent || busy || status === 'checking'}>
+          <Button variant="contained" onClick={startVerification} disabled={!consent || busy || canRetry === false || !retryStatuses.includes(status)}>
             {busy ? 'Verificando...' : 'Iniciar verificación'}
           </Button>
         )}
