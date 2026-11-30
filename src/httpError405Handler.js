@@ -73,6 +73,7 @@ function safeString(value) {
 }
 function isTimeoutError(error) {
   if (!error) return false;
+  if (error.code === 'ERR_CANCELED' || error.name === 'CanceledError' || axios.isCancel?.(error)) return true;
   // Detectar timeout de axios
   if (error.code === 'ECONNABORTED') return true;
   // Detectar timeout en mensaje
@@ -82,7 +83,7 @@ function isTimeoutError(error) {
   if (error.name === 'AbortError') return true;
   return false;
 }
-function shouldReportNetworkError(error, requestUrl) {
+export function shouldReportNetworkError(error, requestUrl) {
   // No reportar timeouts como errores críticos de red
   if (isTimeoutError(error)) {
     return false;
@@ -377,6 +378,7 @@ export function installHttp405Handler({
   }
   isInstalled = true;
   axios.interceptors.response.use(response => {
+    delete networkErrorCounts[safeString(response?.config?.url) || 'desconocida'];
     hydrateUserContextFromRequestData(response?.config?.data);
     hydrateUserContextFromResponseData(response?.data);
     if (shouldSkipHttpErrorModal(response?.config, response?.status, response?.data)) {
@@ -419,6 +421,7 @@ export function installHttp405Handler({
     hydrateUserContextFromRequestData(args?.[1]?.body);
     try {
       const response = await originalFetch(...args);
+      delete networkErrorCounts[safeString(getRequestUrl(args[0])) || 'desconocida'];
       try {
         const cloned = response.clone();
         const contentType = cloned.headers.get("content-type") || "";

@@ -10,12 +10,16 @@ export const DIDIT_ERROR_STORAGE_KEY = 'arani_didit_error';
 export const DIDIT_STATUSES = ['Not Started', 'In Progress', 'In Review', 'Awaiting User', 'Approved', 'Declined', 'Resubmitted', 'Expired', 'Kyc Expired'];
 
 export function interpretDiditStatus(data) {
-  const rawStatus = data?.didit_status ?? data?.verification_status;
+  const rawStatus = data?.didit_status;
   const identityMatches = data?.identity_matches === true ? true : data?.identity_matches === false ? false : null;
-  const status = DIDIT_STATUSES.includes(rawStatus) ? rawStatus : null;
-  const approved = status === 'Approved' && identityMatches === true;
+  const isVerified = data?.is_verified === true;
+  const noSession = (rawStatus == null || rawStatus === '')
+    && (data?.verification_status == null || data.verification_status === 'Not Started')
+    && data?.can_retry === true && identityMatches === null && !isVerified;
+  const status = DIDIT_STATUSES.includes(rawStatus) ? rawStatus : noSession ? 'Not Started' : null;
+  const approved = status === 'Approved' && identityMatches === true && isVerified;
   const effectiveStatus = identityMatches === false ? 'Declined' : status;
-  return { status, effectiveStatus, identityMatches, approved };
+  return { status, effectiveStatus, identityMatches, isVerified, approved };
 }
 
 export function getDiditMessage(data, fallback = 'No se pudo completar la verificación.') {
@@ -32,7 +36,7 @@ export function getDiditMessage(data, fallback = 'No se pudo completar la verifi
 
 export function getDiditFailureMessage(data) {
   const details = data?.payload?.data || data?.payload || data;
-  const rawStatus = String(details?.verification_status || details?.status || '');
+  const rawStatus = String(details?.didit_status || details?.verification_status || details?.status || '');
   const status = rawStatus.toLowerCase();
   const failurePattern = /declin|reject|fail|mismatch|expired|invalid identity|no pertenece|no coincide|no corresponde/;
   const reasonFields = [details?.code, details?.reason, details?.decline_reason, details?.message, details?.error_description]
@@ -57,24 +61,8 @@ export function getDiditFailureMessage(data) {
 
 export function getDiditAttemptsRemaining(data) {
   const details = data?.payload?.data || data?.payload || data;
-  const remaining = details?.attempts_remaining
-    ?? details?.remaining_attempts
-    ?? details?.remainingAttempts
-    ?? details?.attemptsLeft;
-  if (remaining !== undefined && remaining !== null && Number.isFinite(Number(remaining))) {
-    return Math.max(0, Number(remaining));
-  }
-
-  const used = details?.attempts_used ?? details?.attempt_count ?? details?.attemptsUsed ?? details?.attemptCount;
-  const maximum = details?.max_attempts ?? details?.attempt_limit ?? details?.maxAttempts ?? 3;
-  if (used !== undefined && used !== null && Number.isFinite(Number(used)) && Number.isFinite(Number(maximum))) {
-    return Math.max(0, Number(maximum) - Number(used));
-  }
-
-  const code = String(details?.code || data?.code || '').toUpperCase();
-  if (['MAX_ATTEMPTS', 'ATTEMPTS_EXHAUSTED', 'ATTEMPT_LIMIT_REACHED', 'MAX_ATTEMPTS_REACHED'].includes(code)) {
-    return 0;
-  }
+  const remaining = details?.attempts_remaining;
+  if (typeof remaining === 'number' && Number.isInteger(remaining) && remaining >= 0) return remaining;
   return null;
 }
 
@@ -82,6 +70,7 @@ export async function postDidit(endpoint, body, options = {}) {
   const response = await axios.post(`${diditBaseUrl}/${endpoint}.php`, body, {
     signal: options.signal,
     withCredentials: true,
+    suppressHttpErrorModal: true,
     headers: { 'Content-Type': 'application/json' }
   });
 

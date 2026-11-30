@@ -63,9 +63,11 @@ function Perfil() {
   const [mensajePasoIncompleto, set_mensajePasoIncompleto] = useState('');
   const [estadoDidit, set_estadoDidit] = useState('checking');
   const [identityMatches, setIdentityMatches] = useState(null);
+  const [diditVerified, setDiditVerified] = useState(false);
   const [errorVerificacion, setErrorVerificacion] = useState('');
   const [diditAttemptsRemaining, setDiditAttemptsRemaining] = useState(null);
   const [diditCanRetry, setDiditCanRetry] = useState(null);
+  const [diditRetryAfter, setDiditRetryAfter] = useState(null);
   const [revisionDidit, setRevisionDidit] = useState(0);
   const envioActivo = useRef(false);
   const validacionActiva = useRef(false);
@@ -86,7 +88,7 @@ function Perfil() {
   const [showAplicarLink, setShowAplicarLink] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(estadoDidit);
-  const diditAprobado = estadoDidit === 'Approved' && identityMatches === true;
+  const diditAprobado = estadoDidit === 'Approved' && identityMatches === true && diditVerified;
   const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|no coincide|no corresponde/i.test(estadoDidit);
   const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
     ? getDiditFailureMessage({ verification_status: estadoDidit })
@@ -108,6 +110,7 @@ function Perfil() {
   const manejarDiditAprobado = () => {
     set_estadoDidit('Approved');
     setIdentityMatches(true);
+    setDiditVerified(true);
     actualizarErrorVerificacion('');
     set_perfilModificado(true);
     set_openEditarCampos(false);
@@ -249,12 +252,11 @@ function Perfil() {
   useEffect(() => {
     let disposed = false;
     let polling = false;
-    let attempts = 0;
     let timer;
     const controller = new AbortController();
-    const sessionId = sessionStorage.getItem(DIDIT_SESSION_STORAGE_KEY);
     const checkDiditStatus = async () => {
       if (disposed || polling) return;
+      clearTimeout(timer);
       polling = true;
       try {
         const data = await postDidit('status', {
@@ -262,12 +264,14 @@ function Perfil() {
         }, { signal: controller.signal });
         if (disposed) return;
         const remaining = getDiditAttemptsRemaining(data);
-        if (remaining !== null) setDiditAttemptsRemaining(remaining);
+        setDiditAttemptsRemaining(remaining);
         setDiditCanRetry(typeof data.can_retry === 'boolean' ? data.can_retry : null);
+        setDiditRetryAfter(Number.isFinite(data.retry_after_seconds) && data.retry_after_seconds >= 0 ? data.retry_after_seconds : null);
         const result = interpretDiditStatus(data);
         const status = result.effectiveStatus;
         if (!disposed) {
           setIdentityMatches(result.identityMatches);
+          setDiditVerified(result.isVerified);
           if (result.approved) manejarDiditAprobado();
           else {
             set_estadoDidit(status || 'unknown');
@@ -278,32 +282,26 @@ function Perfil() {
               actualizarErrorVerificacion(failureMessage);
             } else if (status === 'Approved' && result.identityMatches === null) {
               actualizarErrorVerificacion('Todavía no se puede confirmar que la identidad corresponda al titular.');
+            } else if (status === 'Approved' && !result.isVerified) {
+              actualizarErrorVerificacion('El servidor aún no confirma la verificación de identidad.');
             } else {
               actualizarErrorVerificacion('');
             }
           }
-          if (sessionId && !['Not Started', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(status)) {
-            set_openEditarCampos(false);
-            set_moduloEditarActivo('');
-            set_pasoPerfil(6);
-          }
-        }
-        if ((['In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(status)
-          || (status === 'Approved' && result.identityMatches === null)
-          || (sessionId && status === 'Not Started')) && attempts < 60) {
-          attempts += 1;
-          timer = setTimeout(checkDiditStatus, 5000);
         }
       } catch (error) {
         if (!disposed) {
           set_estadoDidit('unknown');
           setIdentityMatches(null);
+          setDiditVerified(false);
+          setDiditAttemptsRemaining(null);
+          setDiditCanRetry(null);
+          setDiditRetryAfter(null);
           actualizarErrorVerificacion('No se pudo consultar la verificación por un problema técnico. Inténtalo de nuevo.');
-          const remaining = getDiditAttemptsRemaining(error.responseData || error.response?.data);
-          if (remaining !== null) setDiditAttemptsRemaining(remaining);
         }
       } finally {
         polling = false;
+        if (!disposed) timer = setTimeout(checkDiditStatus, 15000);
       }
     };
     const refreshOnReturn = () => {
@@ -561,6 +559,7 @@ function Perfil() {
       const resultadoIdentidad = interpretDiditStatus(diditData);
       set_estadoDidit(resultadoIdentidad.effectiveStatus || 'unknown');
       setIdentityMatches(resultadoIdentidad.identityMatches);
+      setDiditVerified(resultadoIdentidad.isVerified);
       if (!resultadoIdentidad.approved) {
         throw new Error('La verificación de identidad todavía no está aprobada.');
       }
@@ -625,6 +624,7 @@ function Perfil() {
       const resultadoIdentidad = interpretDiditStatus(diditData);
       set_estadoDidit(resultadoIdentidad.effectiveStatus || 'unknown');
       setIdentityMatches(resultadoIdentidad.identityMatches);
+      setDiditVerified(resultadoIdentidad.isVerified);
       if (!resultadoIdentidad.approved) {
         setErrorConfirmacionRevision('Debes completar la verificación de identidad antes de enviar tu perfil.');
         setSuccessDialogOpen(false);
@@ -643,15 +643,16 @@ function Perfil() {
         withCredentials: true
       });
 
-      if (response.data.status !== "OK") {
-        if (response.data?.payload?.code === 'DIDIT_NOT_APPROVED' || response.data?.code === 'DIDIT_NOT_APPROVED') {
+      if (response.data?.payload?.code === 'DIDIT_NOT_APPROVED' || response.data?.code === 'DIDIT_NOT_APPROVED') {
           set_estadoDidit('unknown');
           setIdentityMatches(null);
+          setDiditVerified(false);
           setErrorConfirmacionRevision(response.data?.payload?.message || response.data?.message || 'Debes completar la verificación de identidad antes de enviar tu perfil.');
           setSuccessDialogOpen(false);
           set_pasoPerfil(6);
           return;
-        }
+      }
+      if (response.data?.status !== "OK") {
         throw new Error(response.data?.payload?.message || 'El endpoint no confirmó el envío de los datos.');
       }
 
@@ -664,6 +665,7 @@ function Perfil() {
       if (errorServidor?.payload?.code === 'DIDIT_NOT_APPROVED' || errorServidor?.code === 'DIDIT_NOT_APPROVED') {
         set_estadoDidit('unknown');
         setIdentityMatches(null);
+        setDiditVerified(false);
         setErrorConfirmacionRevision('La verificación de identidad aún no está aprobada.');
       } else {
         setErrorConfirmacionRevision(errorServidor?.payload?.message || errorServidor?.message || 'No se pudo finalizar el envío. Inténtalo de nuevo.');
@@ -1637,13 +1639,15 @@ function Perfil() {
                                       : 'Autoriza el proceso y sigue las instrucciones para tomar y enviar tus fotos de identidad.')}
                                   </Typography>
                                   {diditAttemptsRemaining !== null && !diditAprobado && <Typography variant="body2" sx={{ color: diditAttemptsRemaining === 0 ? '#b71c1c' : 'text.secondary' }}>
-                                    {diditAttemptsRemaining === 0 ? 'Intentos disponibles: 0 de 3.' : `Intentos disponibles: ${diditAttemptsRemaining} de 3.`}
+                                    {`Intentos disponibles: ${diditAttemptsRemaining}.`}
                                   </Typography>}
+                                  {diditCanRetry !== null && <Typography variant="body2">{diditCanRetry ? 'El servidor permite reintentar.' : 'El servidor no permite reintentar por ahora.'}</Typography>}
+                                  {diditRetryAfter !== null && diditRetryAfter > 0 && <Typography variant="body2">{`Tiempo de espera indicado: ${diditRetryAfter} segundos. Consulta el estado nuevamente después de ese tiempo.`}</Typography>}
                                   <Button
                                     id="campo-Verificación de identidad"
                                     variant="contained"
                                     size="large"
-                                    disabled={diditPendiente || (estadoDidit !== 'unknown' && (diditAttemptsRemaining === 0 || diditCanRetry === false)) || (estadoDidit === 'Approved' && identityMatches === null)}
+                                    disabled={diditPendiente || (estadoDidit !== 'unknown' && (diditAttemptsRemaining === 0 || diditCanRetry === false || diditRetryAfter > 0)) || (estadoDidit === 'Approved' && !diditAprobado)}
                                     onClick={() => {
                                       if (estadoDidit === 'unknown') {
                                         set_estadoDidit('checking');
@@ -1659,6 +1663,10 @@ function Perfil() {
                                   >
                                     {estadoDidit === 'unknown' ? 'Consultar estado' : diditAttemptsRemaining === 0 ? 'Intentos agotados' : diditCanRetry === false ? 'Reintento no disponible' : mensajeErrorIdentidad ? 'Reintentar verificación' : 'Iniciar verificación'}
                                   </Button>
+                                  {!diditPendiente && (diditCanRetry === false || diditRetryAfter > 0) && <Button onClick={() => {
+                                    set_estadoDidit('checking');
+                                    setRevisionDidit(value => value + 1);
+                                  }}>Consultar estado</Button>}
                                 </Box>
                               </Grid>
                             )}
@@ -2265,6 +2273,12 @@ function FormEditReferenciaTelefono({
       });
     }
   }
+  function handleKeyPress(event) {
+    // Permitir solo números
+    if (!/[0-9]/.test(event.key)) {
+      event.preventDefault();
+    }
+  }
   useEffect(() => {
     set_validado(inputRefTelPer.validado);
   }, [inputRefTelPer]);
@@ -2309,14 +2323,18 @@ function FormEditReferenciaTelefono({
       mb: 1
     }} container spacing={2}>
                 <Grid item xs={12} sm={12}>
-                    <TextField fullWidth label="Teléfono referencia personal" value={inputRefTelPer.valor} onChange={handleChange_inputRefTelPer} onBlur={() => set_inputRefTelPer({
+                    <TextField fullWidth label="Teléfono referencia personal" value={inputRefTelPer.valor} onChange={handleChange_inputRefTelPer} onKeyPress={handleKeyPress} // Restringir entrada a números
+        onBlur={() => set_inputRefTelPer({
           ...inputRefTelPer,
           blur: true
-        })} required error={!inputRefTelPer.validado && inputRefTelPer.blur} helperText={!inputRefTelPer.validado && inputRefTelPer.blur ? "Debe ser un número de 8 dígitos" : ""} />
-
+        })} required error={!inputRefTelPer.validado && inputRefTelPer.blur} helperText={!inputRefTelPer.validado && inputRefTelPer.blur ? "Debe ser un número de 8 dígitos" : ""} inputProps={{
+          inputMode: 'numeric',
+          pattern: '[0-9]*'
+        }} // Restringir a números
+        />
                 </Grid>
                 <Grid item xs={12} sm={12}>
-                    <Button disabled={validado && !enviandoForm ? false : true} variant="contained" onClick={guardarDatos} sx={{
+                    <Button disabled={!validado || enviandoForm} variant="contained" onClick={guardarDatos} sx={{
           mt: 1,
           mr: 1
         }}>
@@ -2402,7 +2420,7 @@ function FormEditCorreoReferenciaPersonal({
                     <TextField fullWidth label="Correo referencia personal" value={inputRefCorreoPer.valor} onChange={handleChange_inputRefCorreoPer} onBlur={() => set_inputRefCorreoPer({
           ...inputRefCorreoPer,
           blur: true
-        })} required error={!inputRefCorreoPer.validado && inputRefCorreoPer.blur} helperText={!inputRefCorreoPer.validado && inputRefCorreoPer.blur ? "Debe ser un correo válido con @dominio" : ""} />
+        })} required error={!inputRefCorreoPer.validado && inputRefCorreoPer.blur} helperText={!inputRefCorreoPer.validado && inputRefCorreoPer.blur ? inputRefCorreoPer.textoAyuda : ""} />
 
                 </Grid>
                 <Grid item xs={12} sm={12}>
@@ -2721,7 +2739,7 @@ function FormEditReferenciaTelefonoLaboral({
         </Box>;
 }
 
-//Edit Correo referencia laboral
+//Editar Correo referencia laboral
 function FormEditCorreoReferenciaLaboral({
   cerrar,
   reiniciarpantalla,
@@ -2795,11 +2813,11 @@ function FormEditCorreoReferenciaLaboral({
                     <TextField fullWidth label="Correo referencia laboral" value={inputRefCorreoLab.valor} onChange={handleChange_inputRefCorreoLab} onBlur={() => set_inputRefCorreoLab({
           ...inputRefCorreoLab,
           blur: true
-        })} required error={!inputRefCorreoLab.validado && inputRefCorreoLab.blur} helperText={!inputRefCorreoLab.validado && inputRefCorreoLab.blur ? inputRefCorreoLab.textoAyuda || "Debe ser un correo válido con @dominio" : ""} />
+        })} required error={!inputRefCorreoLab.validado && inputRefCorreoLab.blur} helperText={!inputRefCorreoLab.validado && inputRefCorreoLab.blur ? inputRefCorreoLab.textoAyuda : ""} />
 
                 </Grid>
                 <Grid item xs={12} sm={12}>
-                    <Button disabled={!validado || enviandoForm} variant="contained" onClick={guardarDatos} sx={{
+                    <Button disabled={validado && !enviandoForm ? false : true} variant="contained" onClick={guardarDatos} sx={{
           mt: 1,
           mr: 1
         }}>
