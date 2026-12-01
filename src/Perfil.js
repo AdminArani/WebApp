@@ -35,6 +35,8 @@ import FormCambiarClave from './componentes/cambiarClave.js';
 import FormCambiarBanco from './componentes/cambiarBanco.js';
 import DiditKyc from './componentes/DiditKyc';
 import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, interpretDiditStatus, postDidit } from './funciones/diditApi';
+import useProfileSendStatus from './funciones/useProfileSendStatus';
+import { getProfileSendStatus } from './funciones/profileSendStatus';
 import React from 'react';
 import MenuItem from "@mui/material/MenuItem";
 function Perfil() {
@@ -72,6 +74,7 @@ function Perfil() {
   const envioActivo = useRef(false);
   const validacionActiva = useRef(false);
   const solicitudesPerfil = useRef(new AbortController());
+  const { status: estadoEnvioPerfil, refresh: consultarEnvioPerfil, markProcessing: iniciarSeguimientoEnvio } = useProfileSendStatus(gContext.logeado?.token);
   // const [cargandoDatosPerfil, set_cargandoDatosPerfil] = useState(false);
 
   const navigate = useNavigate();
@@ -89,6 +92,7 @@ function Perfil() {
   const [errorMessage, setErrorMessage] = useState('');
   const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(estadoDidit);
   const diditAprobado = estadoDidit === 'Approved' && identityMatches === true && diditVerified;
+  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED';
   const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|no coincide|no corresponde/i.test(estadoDidit);
   const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
     ? getDiditFailureMessage({ verification_status: estadoDidit })
@@ -611,6 +615,7 @@ function Perfil() {
   const finalizarEnvioRevision = async () => {
     if (envioActivo.current) return;
     envioActivo.current = true;
+    let solicitudEnviada = false;
     setEnviandoConfirmacionRevision(true);
     setErrorConfirmacionRevision('');
     set_datosEnviadosArevision(false);
@@ -632,6 +637,14 @@ function Perfil() {
         return;
       }
 
+      const estadoActualEnvio = await getProfileSendStatus(gContext.logeado.token, solicitudesPerfil.current.signal);
+      if (estadoActualEnvio !== 'NOT_STARTED') {
+        setSuccessDialogOpen(false);
+        consultarEnvioPerfil();
+        return;
+      }
+      iniciarSeguimientoEnvio();
+      solicitudEnviada = true;
       const response = await axios.request({
         signal: solicitudesPerfil.current.signal,
         url: `${config.apiUrl}/api/app/send_confirmdata.php`,
@@ -650,17 +663,18 @@ function Perfil() {
           setErrorConfirmacionRevision(response.data?.payload?.message || response.data?.message || 'Debes completar la verificación de identidad antes de enviar tu perfil.');
           setSuccessDialogOpen(false);
           set_pasoPerfil(6);
+          consultarEnvioPerfil();
           return;
       }
       if (response.data?.status !== "OK") {
         throw new Error(response.data?.payload?.message || 'El endpoint no confirmó el envío de los datos.');
       }
-
-      set_datosEnviadosArevision(true);
       setSuccessDialogOpen(false);
-      navigate("/");
+      iniciarSeguimientoEnvio();
+      consultarEnvioPerfil();
     } catch (error) {
       console.error("Error al enviar los datos a revisión:", error);
+      if (solicitudEnviada) consultarEnvioPerfil();
       const errorServidor = error.response?.data;
       if (errorServidor?.payload?.code === 'DIDIT_NOT_APPROVED' || errorServidor?.code === 'DIDIT_NOT_APPROVED') {
         set_estadoDidit('unknown');
@@ -768,7 +782,7 @@ function Perfil() {
                         <Typography sx={{
             mb: '2rem'
           }}>Información del perfil.</Typography>
-                        {!usuarioAprobadoManual && tieneTodosCamposObligatoriosHechos() && <Typography variant="body2" sx={{
+                        {!usuarioAprobadoManual && estadoEnvioPerfil === 'COMPLETED' && tieneTodosCamposObligatoriosHechos() && <Typography variant="body2" sx={{
             color: '#ff8100'
           }}>Tus datos se revisarán pronto, una vez hecho tu cuenta sera aprobada y podras solicitar préstamos.</Typography>}
                         {usuarioAprobadoManual && <Box>
@@ -1691,9 +1705,11 @@ function Perfil() {
               }}>
                                     Para continuar es necesario que completes los campos: {obtenerCamposFaltantes().join(', ')}.
                                 </Typography>}
-                                  {datosEnviadosArevision && <Typography variant="body2" sx={{ mb: 2, color: '#2e7d32' }}>
-                                    El servidor indica que tu perfil ya fue enviado a validar.
-                                  </Typography>}
+                                  {['CHECKING', 'PENDING', 'PROCESSING'].includes(estadoEnvioPerfil) && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#ed6c02' }}>Procesando</Typography>}
+                                  {estadoEnvioPerfil === 'COMPLETED' && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#2e7d32' }}>Solicitud enviada correctamente.</Typography>}
+                                  {estadoEnvioPerfil === 'FAILED' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>El procesamiento de la solicitud falló. Contacta a soporte.</Typography>}
+                                  {estadoEnvioPerfil === 'NEEDS_RECONCILIATION' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>El procesamiento requiere revisión de soporte. Contacta a soporte.</Typography>}
+                                  {estadoEnvioPerfil === 'UNAVAILABLE' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>No se pudo consultar el estado del envío. Volveremos a consultarlo sin enviar tus datos nuevamente.</Typography>}
                                   {tieneTodosCamposObligatoriosHechos() && !perfilModificado && !diditAprobado && !datosEnviadosArevision && <Typography variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>
                                     Actualiza y guarda al menos un dato de tu perfil antes de enviarlo a validar.
                                   </Typography>}
@@ -1711,9 +1727,9 @@ function Perfil() {
                   backgroundColor: '#45a049'
                 }
               }} onClick={() => setOpenConfirmModal(true)} // Abre el modal al hacer clic
-              disabled={!tieneTodosCamposObligatoriosHechos() || (!perfilModificado && !diditAprobado) || datosEnviadosArevision}
+              disabled={!tieneTodosCamposObligatoriosHechos() || (!perfilModificado && !diditAprobado) || datosEnviadosArevision || envioBloqueado}
               >
-                                    {datosEnviadosArevision ? 'Perfil enviado a validar' : 'Enviar a validar mis datos'}
+                                    {estadoEnvioPerfil === 'COMPLETED' ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
                                 </Button>
 
                                 {/* Modal de confirmación */}
@@ -1746,7 +1762,7 @@ function Perfil() {
                             {/* MODAL ÉXITO – debe estar FUERA del confirmación */}
                             <Dialog open={successDialogOpen} onClose={() => {}} disableEscapeKeyDown>
 
-                                <DialogTitle>¡Éxito!</DialogTitle>
+                              <DialogTitle>Evaluación completada</DialogTitle>
                                 <DialogContent>
                                     <Box display="flex" flexDirection="column" alignItems="center" justifyContent="center" mt={2}>
                                         <span className="material-symbols-outlined" style={{
