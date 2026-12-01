@@ -59,6 +59,9 @@ function Perfil() {
   const [urlImagenPerfilTerminada, set_urlImagenPerfilTerminada] = useState(false);
   const [datosEnviadosArevision, set_datosEnviadosArevision] = useState(false);
   const datosPerfilIniciales = useRef(null);
+  const perfilEnviado = useRef(null);
+  const datosGuardadosActuales = useRef(null);
+  const [cambiosGuardados, setCambiosGuardados] = useState(false);
   const campoFaltanteDestino = useRef(null);
   const [perfilModificado, set_perfilModificado] = useState(false);
   const [pasoPerfil, set_pasoPerfil] = useState(returningFromDidit ? 6 : 0);
@@ -74,6 +77,7 @@ function Perfil() {
   const envioActivo = useRef(false);
   const validacionActiva = useRef(false);
   const solicitudesPerfil = useRef(new AbortController());
+  const aprobacionDiditMostrada = useRef(false);
   const { status: estadoEnvioPerfil, refresh: consultarEnvioPerfil, markProcessing: iniciarSeguimientoEnvio } = useProfileSendStatus(gContext.logeado?.token);
   // const [cargandoDatosPerfil, set_cargandoDatosPerfil] = useState(false);
 
@@ -88,11 +92,19 @@ function Perfil() {
       .map(file => ({ type: file.type, dir: file.dir }))
       .sort((left, right) => String(left.type).localeCompare(String(right.type)))
   });
+  const crearSnapshotDatosEditables = data => JSON.stringify([
+    data.mob_phone, data.income_status, data.bank, data.marital_status, data.income,
+    data.home_status, data.region, data.county, data.city, data.dependents, data.dependents_who,
+    data.education, data.workplace, data.workplace_position, data.work_region, data.work_county,
+    data.workplace_address, data.work_experience, data.ref_tipo_per, data.ref_nom_per,
+    data.ref_tel_per, data.ref_correo_per, data.ref_tipo_lab, data.ref_nom_lab,
+    data.ref_tel_lab, data.ref_correo_lab
+  ]);
   const [showAplicarLink, setShowAplicarLink] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(estadoDidit);
   const diditAprobado = estadoDidit === 'Approved' && identityMatches === true && diditVerified;
-  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED';
+  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED' && !(estadoEnvioPerfil === 'COMPLETED' && cambiosGuardados);
   const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|no coincide|no corresponde/i.test(estadoDidit);
   const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
     ? getDiditFailureMessage({ verification_status: estadoDidit })
@@ -112,6 +124,7 @@ function Perfil() {
             ? 'Verificación rechazada'
             : `Verificación no aprobada: ${estadoDidit}`;
   const manejarDiditAprobado = () => {
+    aprobacionDiditMostrada.current = true;
     set_estadoDidit('Approved');
     setIdentityMatches(true);
     setDiditVerified(true);
@@ -193,6 +206,10 @@ function Perfil() {
         if (datosPerfilIniciales.current === null) {
           datosPerfilIniciales.current = crearSnapshotPerfil(payload.data, files);
         }
+        const snapshotDatos = crearSnapshotDatosEditables(payload.data);
+        if (perfilEnviado.current === null) perfilEnviado.current = snapshotDatos;
+        datosGuardadosActuales.current = snapshotDatos;
+        setCambiosGuardados(snapshotDatos !== perfilEnviado.current);
         set_usuarioDetalle(payload.data);
         set_usuarioFiles(files);
         set_clasificacion(csas);
@@ -276,8 +293,11 @@ function Perfil() {
         if (!disposed) {
           setIdentityMatches(result.identityMatches);
           setDiditVerified(result.isVerified);
-          if (result.approved) manejarDiditAprobado();
+          if (result.approved) {
+            if (!aprobacionDiditMostrada.current) manejarDiditAprobado();
+          }
           else {
+            aprobacionDiditMostrada.current = false;
             set_estadoDidit(status || 'unknown');
             const failureMessage = getDiditFailureMessage(data);
             if (result.identityMatches === false) {
@@ -638,11 +658,13 @@ function Perfil() {
       }
 
       const estadoActualEnvio = await getProfileSendStatus(gContext.logeado.token, solicitudesPerfil.current.signal);
-      if (estadoActualEnvio !== 'NOT_STARTED') {
+      const datosCambiados = datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current;
+      if (estadoActualEnvio !== 'NOT_STARTED' && !(estadoActualEnvio === 'COMPLETED' && datosCambiados)) {
         setSuccessDialogOpen(false);
         consultarEnvioPerfil();
         return;
       }
+      const snapshotSolicitud = datosGuardadosActuales.current;
       iniciarSeguimientoEnvio();
       solicitudEnviada = true;
       const response = await axios.request({
@@ -669,6 +691,8 @@ function Perfil() {
       if (response.data?.status !== "OK") {
         throw new Error(response.data?.payload?.message || 'El endpoint no confirmó el envío de los datos.');
       }
+      perfilEnviado.current = snapshotSolicitud;
+      setCambiosGuardados(datosGuardadosActuales.current !== snapshotSolicitud);
       setSuccessDialogOpen(false);
       iniciarSeguimientoEnvio();
       consultarEnvioPerfil();
@@ -1706,7 +1730,7 @@ function Perfil() {
                                     Para continuar es necesario que completes los campos: {obtenerCamposFaltantes().join(', ')}.
                                 </Typography>}
                                   {['CHECKING', 'PENDING', 'PROCESSING'].includes(estadoEnvioPerfil) && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#ed6c02' }}>Procesando</Typography>}
-                                  {estadoEnvioPerfil === 'COMPLETED' && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#2e7d32' }}>Solicitud enviada correctamente.</Typography>}
+                                  {estadoEnvioPerfil === 'COMPLETED' && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#2e7d32' }}>{cambiosGuardados ? 'Guardaste cambios después del último envío. Puedes enviar el perfil nuevamente.' : 'Solicitud enviada correctamente.'}</Typography>}
                                   {estadoEnvioPerfil === 'FAILED' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>El procesamiento de la solicitud falló. Contacta a soporte.</Typography>}
                                   {estadoEnvioPerfil === 'NEEDS_RECONCILIATION' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>El procesamiento requiere revisión de soporte. Contacta a soporte.</Typography>}
                                   {estadoEnvioPerfil === 'UNAVAILABLE' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>No se pudo consultar el estado del envío. Volveremos a consultarlo sin enviar tus datos nuevamente.</Typography>}
@@ -1729,7 +1753,7 @@ function Perfil() {
               }} onClick={() => setOpenConfirmModal(true)} // Abre el modal al hacer clic
               disabled={!tieneTodosCamposObligatoriosHechos() || (!perfilModificado && !diditAprobado) || datosEnviadosArevision || envioBloqueado}
               >
-                                    {estadoEnvioPerfil === 'COMPLETED' ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
+                                    {estadoEnvioPerfil === 'COMPLETED' && !cambiosGuardados ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
                                 </Button>
 
                                 {/* Modal de confirmación */}

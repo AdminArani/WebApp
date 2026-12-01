@@ -1,5 +1,5 @@
 import config from './config';
-import { AppBar, Box, Button, Checkbox, Container, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControl, FormHelperText, Grid, IconButton, InputAdornment, InputLabel, MenuItem, OutlinedInput, Paper, Select, Step, FormControlLabel, StepContent, StepLabel, Stepper, TextField, Toolbar, Tooltip, Typography } from "@mui/material";
+import { AppBar, Box, Button, Checkbox, CircularProgress, Container, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Divider, FormControl, FormHelperText, Grid, IconButton, InputAdornment, InputLabel, MenuItem, OutlinedInput, Paper, Select, Step, FormControlLabel, StepContent, StepLabel, Stepper, TextField, Toolbar, Tooltip, Typography } from "@mui/material";
 import { Link, useNavigate } from "react-router-dom";
 import React, { useContext, useEffect, useState } from "react";
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
@@ -127,28 +127,45 @@ function VerticalLinearStepper2() {
   const [datosCenso, setDatosCenso] = useState(null);
   const [validandoScore, setValidandoScore] = useState(false);
   const [mensajeDenegado, setMensajeDenegado] = useState('');
+  const [puedeReintentar, setPuedeReintentar] = useState(false);
+  const MSG_ERROR_GENERICO = "No se pudo validar tu información. Intenta nuevamente.";
   const handleNextIdentidad = () => {
     setValidandoScore(true);
     setMensajeDenegado('');
+    setPuedeReintentar(false);
     axios.request({
       url: `${config.apiUrl}/api/EquifaxNew/validarclientenuevo.php`,
       method: "post",
+      timeout: 100000,
+      suppressHttpErrorModal: true,
       headers: {
+        "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.REACT_APP_EQUIFAX_TOKEN}`
       },
       data: {
         identidad: inputIdentidad.valor
       }
     }).then(res => {
-      if (res.data?.decision === "aceptado") {
+      const data = res.data;
+      if (data?.success === true && data?.decision === "aprobado") {
         handleNext();
-      } else if (res.data?.decision === "denegado") {
+      } else if (data?.success === true && data?.decision === "denegado") {
         setMensajeDenegado("En esta ocasión lamentablemente no puedes registrarte. Te invitamos a volver a intentarlo en 3 meses.");
+      } else if (data?.success === false && data?.retry === true) {
+        setMensajeDenegado(data.message || MSG_ERROR_GENERICO);
+        setPuedeReintentar(true);
       } else {
-        setMensajeDenegado("No se pudo validar tu información. Intenta más tarde.");
+        setMensajeDenegado(MSG_ERROR_GENERICO);
+        setPuedeReintentar(true);
       }
-    }).catch(() => {
-      setMensajeDenegado("No se pudo validar tu información. Intenta más tarde.");
+    }).catch(error => {
+      const data = error?.response?.data;
+      if (data?.success === false && data?.retry === true) {
+        setMensajeDenegado(data.message || MSG_ERROR_GENERICO);
+      } else {
+        setMensajeDenegado(MSG_ERROR_GENERICO);
+      }
+      setPuedeReintentar(true);
     }).finally(() => setValidandoScore(false));
   };
   const handleNext = () => {
@@ -921,10 +938,10 @@ function VerticalLinearStepper2() {
                   color: 'red',
                   mb: 1
                 }}>{mensajeDenegado}</Typography>}
-                                    <Button disabled={!pasoValidacionGrupo0 || validandoScore || !!mensajeDenegado} variant="contained" onClick={handleNextIdentidad} sx={{
+                                    <Button disabled={!pasoValidacionGrupo0 || validandoScore || (!!mensajeDenegado && !puedeReintentar)} variant="contained" onClick={handleNextIdentidad} sx={{
                   mt: 1,
                   mr: 1
-                }}>{validandoScore ? "Validando..." : "Paso siguiente"}</Button>
+                }}>{validandoScore ? <><CircularProgress size={18} sx={{ mr: 1 }} color="inherit" />Validando...</> : puedeReintentar ? "Reintentar" : "Paso siguiente"}</Button>
                                     {/* <Button disabled={true} onClick={handleBack} sx={{ mt: 1, mr: 1 }} >Paso anterior</Button> */}
                                 </Grid>
                             </Grid>
