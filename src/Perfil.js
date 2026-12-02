@@ -39,6 +39,9 @@ import useProfileSendStatus from './funciones/useProfileSendStatus';
 import { getProfileSendStatus } from './funciones/profileSendStatus';
 import React from 'react';
 import MenuItem from "@mui/material/MenuItem";
+
+const cambiosPerfilPendientesKey = customerId => `arani_profile_changes_pending_${customerId}`;
+
 function Perfil() {
   const gContext = useContext(AppContext);
   const returningFromDidit = localStorage.getItem(DIDIT_RETURN_PATH_KEY) === '/perfil';
@@ -207,9 +210,17 @@ function Perfil() {
           datosPerfilIniciales.current = crearSnapshotPerfil(payload.data, files);
         }
         const snapshotDatos = crearSnapshotDatosEditables(payload.data);
+        const claveCambiosPendientes = cambiosPerfilPendientesKey(payload.data.customer_id);
+        const hayCambiosDesdeEnvio = perfilEnviado.current !== null && snapshotDatos !== perfilEnviado.current;
+        if (hayCambiosDesdeEnvio) {
+          localStorage.setItem(claveCambiosPendientes, 'true');
+        } else if (perfilEnviado.current !== null) {
+          localStorage.removeItem(claveCambiosPendientes);
+        }
+        const cambiosPendientesPersistidos = localStorage.getItem(claveCambiosPendientes) === 'true';
         if (perfilEnviado.current === null) perfilEnviado.current = snapshotDatos;
         datosGuardadosActuales.current = snapshotDatos;
-        setCambiosGuardados(snapshotDatos !== perfilEnviado.current);
+        setCambiosGuardados(hayCambiosDesdeEnvio || cambiosPendientesPersistidos);
         set_usuarioDetalle(payload.data);
         set_usuarioFiles(files);
         set_clasificacion(csas);
@@ -658,7 +669,7 @@ function Perfil() {
       }
 
       const estadoActualEnvio = await getProfileSendStatus(gContext.logeado.token, solicitudesPerfil.current.signal);
-      const datosCambiados = datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current;
+      const datosCambiados = cambiosGuardados || (datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current);
       if (estadoActualEnvio !== 'NOT_STARTED' && !(estadoActualEnvio === 'COMPLETED' && datosCambiados)) {
         setSuccessDialogOpen(false);
         consultarEnvioPerfil();
@@ -691,8 +702,14 @@ function Perfil() {
       if (response.data?.status !== "OK") {
         throw new Error(response.data?.payload?.message || 'El endpoint no confirmó el envío de los datos.');
       }
+      const cambiosPosterioresAlEnvio = datosGuardadosActuales.current !== snapshotSolicitud;
+      if (cambiosPosterioresAlEnvio) {
+        localStorage.setItem(cambiosPerfilPendientesKey(usuarioDetalle.customer_id), 'true');
+      } else {
+        localStorage.removeItem(cambiosPerfilPendientesKey(usuarioDetalle.customer_id));
+      }
       perfilEnviado.current = snapshotSolicitud;
-      setCambiosGuardados(datosGuardadosActuales.current !== snapshotSolicitud);
+      setCambiosGuardados(cambiosPosterioresAlEnvio);
       setSuccessDialogOpen(false);
       iniciarSeguimientoEnvio();
       consultarEnvioPerfil();

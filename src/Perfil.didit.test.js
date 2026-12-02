@@ -171,6 +171,7 @@ test('FAILED persistente escala a soporte y permite actualizar estado manualment
 
 test('solo permite reenviar un perfil completado después de guardar un cambio real', async () => {
   localStorage.setItem(DIDIT_RETURN_PATH_KEY, '/perfil');
+  localStorage.removeItem('arani_profile_changes_pending_cliente');
   const profile = {
     customer_id: 'cliente', status: '0', mob_phone: '12345678', income_status: 'empleado', bank: '1', marital_status: '1', income: '100',
     home_status: '1', region: '1', county: '1', city: '1', dependents: '0', education: '1', workplace: 'empresa',
@@ -194,11 +195,13 @@ test('solo permite reenviar un perfil completado después de guardar un cambio r
   postDidit.mockResolvedValue({ didit_status: 'Approved', identity_matches: true, is_verified: true });
   window.scrollTo = jest.fn();
 
-  render(<AppContext.Provider value={{ logeado: { token: 'sesion-usuario' }, set_logeado: jest.fn() }}>
+  const renderPerfil = () => render(<AppContext.Provider value={{ logeado: { token: 'sesion-usuario' }, set_logeado: jest.fn() }}>
     <ThemeProvider theme={createTheme()}><MemoryRouter><Perfil /></MemoryRouter></ThemeProvider>
   </AppContext.Provider>);
+  const firstVisit = renderPerfil();
 
   expect(await screen.findByRole('button', { name: 'Perfil enviado a validar' })).toBeDisabled();
+  expect(await screen.findByText('Identidad verificada')).toBeInTheDocument();
   for (let step = 0; step < 6; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Anterior' }));
   fireEvent.click(screen.getByText('12345678'));
   await act(async () => { fireEvent.focus(window); });
@@ -206,7 +209,12 @@ test('solo permite reenviar un perfil completado después de guardar un cambio r
   profile.mob_phone = '87654321';
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Guardar teléfono' })); });
   await screen.findByRole('button', { name: 'Siguiente' });
-  for (let step = 0; step < 6; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+  expect(localStorage.getItem('arani_profile_changes_pending_cliente')).toBe('true');
+
+  firstVisit.unmount();
+  localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
+  renderPerfil();
+  expect(await screen.findByText(/guardaste cambios después del último envío/i)).toBeInTheDocument();
   const resend = screen.getByRole('button', { name: 'Enviar a validar mis datos' });
   expect(resend).toBeEnabled();
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(0);
@@ -215,5 +223,6 @@ test('solo permite reenviar un perfil completado después de guardar un cambio r
   const confirmSend = await screen.findByRole('button', { name: 'Enviar perfil a validar' });
   await act(async () => { fireEvent.click(confirmSend); });
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(1);
+  expect(localStorage.getItem('arani_profile_changes_pending_cliente')).toBeNull();
   expect(await screen.findByRole('button', { name: 'Procesando' })).toBeDisabled();
 }, 10000);
