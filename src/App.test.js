@@ -1,7 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import App from './App';
-test('renders learn react link', () => {
+test('renders login instructions', () => {
   render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
+  expect(screen.getByText(/para ingresar rellena los campos con tus datos de ingreso/i)).toBeInTheDocument();
 });
