@@ -125,6 +125,8 @@ function Perfil() {
           ? 'Esperando respuesta del servicio de verificación...'
           : estadoDidit === 'Declined'
             ? 'Verificación rechazada'
+            : estadoDidit === 'Abandoned'
+              ? 'Verificación incompleta'
             : `Verificación no aprobada: ${estadoDidit}`;
   const manejarDiditAprobado = () => {
     aprobacionDiditMostrada.current = true;
@@ -1686,10 +1688,12 @@ function Perfil() {
                                       ? <CircularProgress size={32} />
                                       : <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '3rem', color: '#3157a4' }}>verified_user</span>}
                                   <Typography variant="h6" sx={{ fontWeight: 700, color: mensajeErrorIdentidad ? '#b71c1c' : 'inherit' }}>
-                                    {mensajeErrorIdentidad ? (estadoDidit === 'unknown' ? 'No se pudo consultar la verificación' : 'No se pudo verificar tu identidad') : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
+                                    {mensajeErrorIdentidad ? (estadoDidit === 'unknown' ? 'No se pudo consultar la verificación' : 'No se pudo verificar tu identidad') : estadoDidit === 'Abandoned' ? 'Verificación incompleta' : diditPendiente ? textoEstadoDidit : 'Verifica tu identidad'}
                                   </Typography>
                                   <Typography variant="body2" role={mensajeErrorIdentidad ? 'alert' : undefined} sx={{ maxWidth: 480, color: mensajeErrorIdentidad ? '#b71c1c' : 'inherit' }}>
-                                    {mensajeErrorIdentidad || (diditPendiente
+                                    {mensajeErrorIdentidad || (estadoDidit === 'Abandoned'
+                                      ? 'La verificación se interrumpió antes de completarse. Puedes reiniciarla para continuar.'
+                                      : diditPendiente
                                       ? 'Estamos esperando el resultado. Puedes continuar cuando recibamos la respuesta.'
                                       : 'Autoriza el proceso y sigue las instrucciones para tomar y enviar tus fotos de identidad.')}
                                   </Typography>
@@ -1716,7 +1720,7 @@ function Perfil() {
                                     startIcon={<span className="material-symbols-outlined">photo_camera</span>}
                                     sx={{ mt: 1, px: 3, py: 1.25, fontWeight: 700 }}
                                   >
-                                    {estadoDidit === 'unknown' ? 'Consultar estado' : diditAttemptsRemaining === 0 ? 'Intentos agotados' : diditCanRetry === false ? 'Reintento no disponible' : mensajeErrorIdentidad ? 'Reintentar verificación' : 'Iniciar verificación'}
+                                    {estadoDidit === 'Abandoned' ? 'Reiniciar verificación' : estadoDidit === 'unknown' ? 'Consultar estado' : diditAttemptsRemaining === 0 ? 'Intentos agotados' : diditCanRetry === false ? 'Reintento no disponible' : mensajeErrorIdentidad ? 'Reintentar verificación' : 'Iniciar verificación'}
                                   </Button>
                                   {!diditPendiente && (diditCanRetry === false || diditRetryAfter > 0) && <Button onClick={() => {
                                     set_estadoDidit('checking');

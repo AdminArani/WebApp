@@ -34,6 +34,28 @@ test('recupera procesamiento y consulta hasta que el servidor confirme éxito', 
   }
 });
 
+test.each(['PENDING', 'PROCESSING'])('al recargar con job %s retoma el seguimiento hasta COMPLETED', async status => {
+  jest.useFakeTimers();
+  try {
+    getProfileSendStatus.mockResolvedValueOnce(status).mockResolvedValueOnce('COMPLETED');
+    const reloadedPage = renderHook(() => useProfileSendStatus('usuario'));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(reloadedPage.result.current.status).toBe(status);
+    expect(getProfileSendStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(reloadedPage.result.current.status).toBe('COMPLETED');
+    expect(getProfileSendStatus).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('mantiene consulta en FAILED y recupera COMPLETED cuando la página vuelve al foco', async () => {
   getProfileSendStatus.mockResolvedValueOnce('FAILED').mockResolvedValueOnce('COMPLETED');
   const { result } = renderHook(() => useProfileSendStatus('usuario'));

@@ -109,6 +109,29 @@ test('permite crear sesión si no hay estado y el servidor autoriza reintentar',
   expect(postDidit.mock.calls.filter(([endpoint]) => endpoint === 'session')).toHaveLength(1);
 });
 
+test('permite reiniciar una verificación Abandoned como incompleta, no rechazada', async () => {
+  postDidit.mockImplementation(endpoint => endpoint === 'status'
+    ? Promise.resolve({ didit_status: 'Abandoned', identity_matches: null, is_verified: false, attempts_remaining: 2, can_retry: true })
+    : Promise.resolve({ session_id: 'session-restarted', url: 'https://example.com/verify' }));
+  DiditSdk.shared.startVerification.mockReturnValue(new Promise(() => {}));
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = () => ({ matches: false });
+  try {
+    const props = makeProps();
+    render(<DiditKyc {...props} />);
+
+    expect(await screen.findByText(/verificación quedó incompleta/i)).toBeInTheDocument();
+    expect(props.onError).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reiniciar verificación' }));
+
+    await waitFor(() => expect(postDidit).toHaveBeenCalledWith('session', expect.objectContaining({ sid: 'test', consent: true }), expect.any(Object)));
+    expect(props.onError.mock.calls.every(([message]) => !message)).toBe(true);
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
+
 test('cierra el modal del SDK si el componente se desmonta mientras está abierto', async () => {
   postDidit.mockImplementation(endpoint => endpoint === 'status'
     ? Promise.resolve({ didit_status: 'Not Started', identity_matches: null })

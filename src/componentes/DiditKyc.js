@@ -4,7 +4,7 @@ import { Alert, Button, Checkbox, CircularProgress, FormControlLabel, Stack, Typ
 import { DIDIT_RETURN_PATH_KEY, DIDIT_SESSION_STORAGE_KEY, getDiditAttemptsRemaining, getDiditFailureMessage, getDiditMessage, interpretDiditStatus, postDidit } from '../funciones/diditApi';
 
 const pendingStatuses = ['In Progress', 'Awaiting User', 'In Review', 'Resubmitted'];
-const retryStatuses = ['Not Started', 'Declined', 'Expired', 'Kyc Expired'];
+const retryStatuses = ['Not Started', 'Declined', 'Expired', 'Kyc Expired', 'Abandoned'];
 
 function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttemptsUpdate, initialError = '', initialAttemptsRemaining = null }) {
   const [consent, setConsent] = useState(false);
@@ -204,7 +204,8 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
       {status === 'Approved' && identityMatches === null && <Alert severity="warning">Todavía no se puede confirmar que la identidad corresponda al titular.</Alert>}
       {status === 'Approved' && identityMatches === true && !isVerified && <Alert severity="warning">El servidor aún no confirma la verificación de identidad.</Alert>}
       {!approved && pending && <Alert severity="info">Estado de verificación: {status}.</Alert>}
-      {!approved && !pending && status !== 'checking' && status !== 'Not Started' && (
+      {!approved && status === 'Abandoned' && <Alert severity="warning">La verificación quedó incompleta. Puedes iniciar una nueva.</Alert>}
+      {!approved && !pending && status !== 'checking' && status !== 'Not Started' && status !== 'Abandoned' && (
         <Alert severity="warning">Estado de verificación: {status}. Completa o reinicia el proceso para continuar.</Alert>
       )}
       {status === 'checking' && <CircularProgress size={24} />}
@@ -219,7 +220,7 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
         <Button onClick={closeDialog} disabled={busy}>Cerrar</Button>
         {!approved && attemptsRemaining !== 0 && (
           <Button variant="contained" onClick={startVerification} disabled={!consent || busy || canRetry === false || retryAfter > 0 || !retryStatuses.includes(status)}>
-            {busy ? 'Verificando...' : 'Iniciar verificación'}
+            {busy ? (status === 'Abandoned' ? 'Reiniciando...' : 'Verificando...') : status === 'Abandoned' ? 'Reiniciar verificación' : 'Iniciar verificación'}
           </Button>
         )}
       </Stack>

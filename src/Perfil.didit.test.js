@@ -19,7 +19,7 @@ jest.mock('./funciones/diditApi', () => ({
   postDidit: jest.fn()
 }));
 
-function renderPerfilWithSendStatus(getStatus) {
+function renderPerfilWithSendStatus(getStatus, diditData = { didit_status: 'Approved', identity_matches: true, is_verified: true }) {
   localStorage.setItem(DIDIT_RETURN_PATH_KEY, '/perfil');
   const profile = {
     customer_id: 'cliente', status: '0', income_status: 'empleado', bank: '1', marital_status: '1', income: '100',
@@ -36,7 +36,7 @@ function renderPerfilWithSendStatus(getStatus) {
   axios.post.mockImplementation(url => url.includes('getProfileSendStatus.php')
     ? Promise.resolve({ data: { status: 'OK', payload: { data: { sync_status: getStatus(), scores_synced: getStatus() === 'COMPLETED' } } } })
     : Promise.resolve({ data: 'Approve' }));
-  postDidit.mockResolvedValue({ didit_status: 'Approved', identity_matches: true, is_verified: true });
+  postDidit.mockResolvedValue(diditData);
 
   return render(<AppContext.Provider value={{ logeado: { token: 'sesion-usuario' }, set_logeado: jest.fn() }}>
     <ThemeProvider theme={createTheme()}><MemoryRouter><Perfil /></MemoryRouter></ThemeProvider>
@@ -136,6 +136,19 @@ test('NEEDS_RECONCILIATION muestra que debe contactar a soporte', async () => {
   expect(await screen.findByText(/requiere revisión de soporte\. Contacta a soporte/i)).toBeInTheDocument();
   expect(screen.queryByText(/el servidor está reintentando/i)).not.toBeInTheDocument();
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(0);
+});
+
+test('Abandoned muestra verificación incompleta y permite reiniciarla', async () => {
+  renderPerfilWithSendStatus(() => 'NOT_STARTED', {
+    didit_status: 'Abandoned', identity_matches: null, is_verified: false, attempts_remaining: 3, can_retry: true
+  });
+
+  expect(await screen.findByText('Verificación incompleta')).toBeInTheDocument();
+  expect(screen.queryByText(/verificación rechazada|no aprobada/i)).not.toBeInTheDocument();
+  const restart = screen.getByRole('button', { name: /reiniciar verificación/i });
+  expect(restart).toBeEnabled();
+  fireEvent.click(restart);
+  expect(await screen.findByText('Autorización de identidad')).toBeInTheDocument();
 });
 
 test('FAILED persistente escala a soporte y permite actualizar estado manualmente', async () => {

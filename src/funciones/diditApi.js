@@ -7,7 +7,7 @@ export const DIDIT_SESSION_STORAGE_KEY = 'arani_didit_session_id';
 export const DIDIT_RETURN_PATH_KEY = 'arani_didit_return_path';
 export const DIDIT_ERROR_STORAGE_KEY = 'arani_didit_error';
 
-export const DIDIT_STATUSES = ['Not Started', 'In Progress', 'In Review', 'Awaiting User', 'Approved', 'Declined', 'Resubmitted', 'Expired', 'Kyc Expired'];
+export const DIDIT_STATUSES = ['Not Started', 'In Progress', 'In Review', 'Awaiting User', 'Approved', 'Declined', 'Resubmitted', 'Expired', 'Kyc Expired', 'Abandoned'];
 
 export function interpretDiditStatus(data) {
   const rawStatus = data?.didit_status;
