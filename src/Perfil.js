@@ -1732,6 +1732,10 @@ function Perfil() {
                                   {['CHECKING', 'PENDING', 'PROCESSING'].includes(estadoEnvioPerfil) && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#ed6c02' }}>Procesando</Typography>}
                                   {estadoEnvioPerfil === 'COMPLETED' && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#2e7d32' }}>{cambiosGuardados ? 'Guardaste cambios después del último envío. Puedes enviar el perfil nuevamente.' : 'Solicitud enviada correctamente.'}</Typography>}
                                   {estadoEnvioPerfil === 'FAILED' && <Typography role="status" variant="body2" sx={{ mb: 2, color: '#ed6c02' }}>El procesamiento tuvo un fallo temporal. El servidor está reintentando y actualizaremos el estado automáticamente.</Typography>}
+                                  {estadoEnvioPerfil === 'FAILED_SUPPORT' && <>
+                                    <Typography role="alert" variant="body2" sx={{ mb: 1, color: '#d32f2f' }}>El servidor no pudo recuperar el procesamiento después de 5 minutos. Contacta a soporte; tu perfil no se volverá a enviar automáticamente.</Typography>
+                                    <Button onClick={consultarEnvioPerfil} variant="outlined" size="small" sx={{ mb: 2 }}>Actualizar estado</Button>
+                                  </>}
                                   {estadoEnvioPerfil === 'NEEDS_RECONCILIATION' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>El procesamiento requiere revisión de soporte. Contacta a soporte.</Typography>}
                                   {estadoEnvioPerfil === 'UNAVAILABLE' && <Typography role="alert" variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>No se pudo consultar el estado del envío. Volveremos a consultarlo sin enviar tus datos nuevamente.</Typography>}
                                   {tieneTodosCamposObligatoriosHechos() && !perfilModificado && !diditAprobado && !datosEnviadosArevision && <Typography variant="body2" sx={{ mb: 2, color: '#d32f2f' }}>

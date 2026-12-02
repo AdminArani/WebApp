@@ -138,6 +138,37 @@ test('NEEDS_RECONCILIATION muestra que debe contactar a soporte', async () => {
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(0);
 });
 
+test('FAILED persistente escala a soporte y permite actualizar estado manualmente', async () => {
+  jest.useFakeTimers();
+  const currentStatus = { value: 'FAILED' };
+  try {
+    renderPerfilWithSendStatus(() => currentStatus.value);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByText(/el servidor está reintentando/i)).toBeInTheDocument();
+
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/después de 5 minutos.*contacta a soporte/i);
+    currentStatus.value = 'COMPLETED';
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Actualizar estado' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Solicitud enviada correctamente.')).toBeInTheDocument();
+    expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('solo permite reenviar un perfil completado después de guardar un cambio real', async () => {
   localStorage.setItem(DIDIT_RETURN_PATH_KEY, '/perfil');
   const profile = {

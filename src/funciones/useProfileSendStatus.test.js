@@ -70,6 +70,31 @@ test('NEEDS_RECONCILIATION no se reconsulta automáticamente', async () => {
   }
 });
 
+test('FAILED deja de consultarse a los cinco minutos y escala a soporte', async () => {
+  jest.useFakeTimers();
+  try {
+    getProfileSendStatus.mockResolvedValue('FAILED');
+    const { result } = renderHook(() => useProfileSendStatus('usuario'));
+    await act(async () => {});
+    expect(result.current.status).toBe('FAILED');
+
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+
+    expect(result.current.status).toBe('FAILED_SUPPORT');
+    const callsAtEscalation = getProfileSendStatus.mock.calls.length;
+    await act(async () => { jest.advanceTimersByTime(15000); });
+    expect(getProfileSendStatus).toHaveBeenCalledTimes(callsAtEscalation);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('un cambio de cuenta descarta una respuesta anterior', async () => {
   let resolveFirst;
   getProfileSendStatus.mockImplementation(sid => sid === 'usuario-a'
