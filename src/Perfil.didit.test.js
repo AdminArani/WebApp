@@ -19,6 +19,30 @@ jest.mock('./funciones/diditApi', () => ({
   postDidit: jest.fn()
 }));
 
+function renderPerfilWithSendStatus(getStatus) {
+  localStorage.setItem(DIDIT_RETURN_PATH_KEY, '/perfil');
+  const profile = {
+    customer_id: 'cliente', status: '0', income_status: 'empleado', bank: '1', marital_status: '1', income: '100',
+    home_status: '1', region: '1', county: '1', city: '1', dependents: '0', education: '1', workplace: 'empresa',
+    workplace_position: 'puesto', work_region: '1', work_county: '1', workplace_address: 'direccion', work_experience: '2020-01-01',
+    ref_tipo_per: 'amigo', ref_nom_per: 'persona', ref_tel_per: '12345678', ref_correo_per: 'persona@example.test',
+    ref_tipo_lab: 'jefe', ref_nom_lab: 'persona', ref_tel_lab: '87654321', ref_correo_lab: 'trabajo@example.test'
+  };
+  axios.request.mockImplementation(({ url }) => {
+    if (url.includes('getProfile.php')) return Promise.resolve({ data: { status: 'OK', payload: { data: profile }, files: [], csas: '' } });
+    if (url.includes('getCSAS.php')) return Promise.resolve({ data: { status: 'OK', payload: { data: [] } } });
+    return Promise.resolve({ data: { status: 'OK', payload: { data: {} } } });
+  });
+  axios.post.mockImplementation(url => url.includes('getProfileSendStatus.php')
+    ? Promise.resolve({ data: { status: 'OK', payload: { data: { sync_status: getStatus(), scores_synced: getStatus() === 'COMPLETED' } } } })
+    : Promise.resolve({ data: 'Approve' }));
+  postDidit.mockResolvedValue({ didit_status: 'Approved', identity_matches: true, is_verified: true });
+
+  return render(<AppContext.Provider value={{ logeado: { token: 'sesion-usuario' }, set_logeado: jest.fn() }}>
+    <ThemeProvider theme={createTheme()}><MemoryRouter><Perfil /></MemoryRouter></ThemeProvider>
+  </AppContext.Provider>);
+}
+
 test.each([
   ['Declined', false, /reintentar verificación/i],
   ['Not Started', null, /iniciar verificación/i],
@@ -90,6 +114,28 @@ test('un envío pendiente muestra procesamiento y consulta hasta completar sin r
   expect(await screen.findByText('Solicitud enviada correctamente.')).toBeInTheDocument();
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(1);
   localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
+});
+
+test('FAILED se recupera a COMPLETED al volver el foco sin reenviar los datos', async () => {
+  const currentStatus = { value: 'FAILED' };
+  renderPerfilWithSendStatus(() => currentStatus.value);
+
+  expect(await screen.findByText(/el servidor está reintentando/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Procesando' })).toBeDisabled();
+  currentStatus.value = 'COMPLETED';
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+
+  expect(await screen.findByText('Solicitud enviada correctamente.')).toBeInTheDocument();
+  expect(axios.post.mock.calls.filter(([url]) => url.includes('getProfileSendStatus.php'))).toHaveLength(2);
+  expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(0);
+});
+
+test('NEEDS_RECONCILIATION muestra que debe contactar a soporte', async () => {
+  renderPerfilWithSendStatus(() => 'NEEDS_RECONCILIATION');
+
+  expect(await screen.findByText(/requiere revisión de soporte\. Contacta a soporte/i)).toBeInTheDocument();
+  expect(screen.queryByText(/el servidor está reintentando/i)).not.toBeInTheDocument();
+  expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(0);
 });
 
 test('solo permite reenviar un perfil completado después de guardar un cambio real', async () => {

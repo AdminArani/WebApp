@@ -43,7 +43,7 @@ export default function useProfileSendStatus(sid) {
       }
       if (disposed || currentGeneration !== generation.current) return;
       setSnapshot({ sid, status: nextStatus });
-      if (['PENDING', 'PROCESSING', 'UNAVAILABLE'].includes(nextStatus)) timer = setTimeout(check, 5000);
+      if (['PENDING', 'PROCESSING', 'FAILED', 'UNAVAILABLE'].includes(nextStatus)) timer = setTimeout(check, 5000);
     };
 
     const onFocus = () => { if (!document.hidden) check(); };

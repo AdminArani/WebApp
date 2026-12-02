@@ -34,6 +34,42 @@ test('recupera procesamiento y consulta hasta que el servidor confirme éxito', 
   }
 });
 
+test('mantiene consulta en FAILED y recupera COMPLETED cuando la página vuelve al foco', async () => {
+  getProfileSendStatus.mockResolvedValueOnce('FAILED').mockResolvedValueOnce('COMPLETED');
+  const { result } = renderHook(() => useProfileSendStatus('usuario'));
+
+  await waitFor(() => expect(result.current.status).toBe('FAILED'));
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+
+  await waitFor(() => expect(result.current.status).toBe('COMPLETED'));
+  expect(getProfileSendStatus).toHaveBeenCalledTimes(2);
+});
+
+test('al reingresar vuelve a consultar FAILED y refleja la recuperación del servidor', async () => {
+  getProfileSendStatus.mockResolvedValueOnce('FAILED').mockResolvedValueOnce('COMPLETED');
+  const firstVisit = renderHook(() => useProfileSendStatus('usuario'));
+  await waitFor(() => expect(firstVisit.result.current.status).toBe('FAILED'));
+  firstVisit.unmount();
+
+  const reentry = renderHook(() => useProfileSendStatus('usuario'));
+  await waitFor(() => expect(reentry.result.current.status).toBe('COMPLETED'));
+  expect(getProfileSendStatus).toHaveBeenCalledTimes(2);
+});
+
+test('NEEDS_RECONCILIATION no se reconsulta automáticamente', async () => {
+  jest.useFakeTimers();
+  try {
+    getProfileSendStatus.mockResolvedValue('NEEDS_RECONCILIATION');
+    const { result } = renderHook(() => useProfileSendStatus('usuario'));
+    await act(async () => {});
+    expect(result.current.status).toBe('NEEDS_RECONCILIATION');
+    await act(async () => { jest.advanceTimersByTime(15000); });
+    expect(getProfileSendStatus).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('un cambio de cuenta descarta una respuesta anterior', async () => {
   let resolveFirst;
   getProfileSendStatus.mockImplementation(sid => sid === 'usuario-a'
