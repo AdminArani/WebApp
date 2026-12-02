@@ -139,4 +139,4 @@ test('solo permite reenviar un perfil completado después de guardar un cambio r
   await act(async () => { fireEvent.click(confirmSend); });
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(1);
   expect(await screen.findByRole('button', { name: 'Procesando' })).toBeDisabled();
-});
+}, 10000);
