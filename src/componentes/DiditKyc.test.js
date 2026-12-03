@@ -154,6 +154,31 @@ test('cierra el modal del SDK si el componente se desmonta mientras está abiert
   }
 });
 
+test('conserva /perfil para el retorno cuando Didit termina y el SDK dispara Continuar', async () => {
+  postDidit.mockImplementation(endpoint => endpoint === 'status'
+    ? Promise.resolve({ didit_status: 'Not Started', identity_matches: null })
+    : Promise.resolve({ session_id: 'session-return', url: 'https://example.com/verify' }));
+  DiditSdk.shared.startVerification.mockResolvedValue(undefined);
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = () => ({ matches: false });
+  try {
+    const props = makeProps();
+    render(<DiditKyc {...props} />);
+    await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /iniciar verificación/i }));
+    await waitFor(() => expect(DiditSdk.shared.startVerification).toHaveBeenCalled());
+    expect(localStorage.getItem('arani_didit_return_path')).toBe('/perfil');
+
+    await act(async () => { DiditSdk.shared.onComplete({ type: 'completed' }); });
+
+    expect(props.onFlowComplete).toHaveBeenCalledWith('session-return');
+    expect(localStorage.getItem('arani_didit_return_path')).toBe('/perfil');
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
+
 test('requiere is_verified verdadero para mostrar aprobación', async () => {
   postDidit.mockResolvedValue({ didit_status: 'Approved', identity_matches: true, is_verified: false });
   const props = makeProps();

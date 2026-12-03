@@ -158,7 +158,6 @@ function DiditKyc({ sid, onApproved, onFlowComplete, onClose, onError, onAttempt
       DiditSdk.shared.onComplete = result => {
         sdkAbierto.current = false;
         if (controller.current?.signal.aborted) return;
-        localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
         if (result?.type === 'completed') onFlowComplete(session.session_id);
       };
       sdkAbierto.current = true;
