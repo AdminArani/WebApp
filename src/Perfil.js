@@ -107,7 +107,7 @@ function Perfil() {
   const [errorMessage, setErrorMessage] = useState('');
   const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(estadoDidit);
   const diditAprobado = estadoDidit === 'Approved' && identityMatches === true && diditVerified;
-  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED' && !(estadoEnvioPerfil === 'COMPLETED' && cambiosGuardados);
+  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED' && !(estadoEnvioPerfil === 'COMPLETED' && (cambiosGuardados || diditAprobado));
   const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|no coincide|no corresponde/i.test(estadoDidit);
   const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
     ? getDiditFailureMessage({ verification_status: estadoDidit })
@@ -672,7 +672,7 @@ function Perfil() {
       }
 
       const estadoActualEnvio = await getProfileSendStatus(gContext.logeado.token, solicitudesPerfil.current.signal);
-      const datosCambiados = cambiosGuardados || (datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current);
+      const datosCambiados = diditAprobado || cambiosGuardados || (datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current);
       if (estadoActualEnvio !== 'NOT_STARTED' && !(estadoActualEnvio === 'COMPLETED' && datosCambiados)) {
         setSuccessDialogOpen(false);
         consultarEnvioPerfil();
@@ -1779,7 +1779,7 @@ function Perfil() {
               }} onClick={() => setOpenConfirmModal(true)} // Abre el modal al hacer clic
               disabled={!tieneTodosCamposObligatoriosHechos() || (!perfilModificado && !diditAprobado) || datosEnviadosArevision || envioBloqueado}
               >
-                                    {estadoEnvioPerfil === 'COMPLETED' && !cambiosGuardados ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING', 'FAILED'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
+                                    {estadoEnvioPerfil === 'COMPLETED' && !cambiosGuardados && !diditAprobado ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING', 'FAILED'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
                                 </Button>
 
                                 {/* Modal de confirmación */}

@@ -136,6 +136,41 @@ test('un envío pendiente muestra procesamiento y consulta hasta completar sin r
   localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
 });
 
+test('Didit aprobado permite revalidar un perfil COMPLETED y reencolar sus scores', async () => {
+  const sentRequests = [];
+  axios.request.mockImplementation(request => {
+    sentRequests.push(request.url);
+    if (request.url.includes('getProfile.php')) return Promise.resolve({ data: { status: 'OK', payload: { data: {
+      customer_id: 'cliente', status: '0', income_status: 'empleado', bank: '1', marital_status: '1', income: '100',
+      home_status: '1', region: '1', county: '1', city: '1', dependents: '0', education: '1', workplace: 'empresa',
+      workplace_position: 'puesto', work_region: '1', work_county: '1', workplace_address: 'direccion', work_experience: '2020-01-01',
+      ref_tipo_per: 'amigo', ref_nom_per: 'persona', ref_tel_per: '12345678', ref_correo_per: 'persona@example.test',
+      ref_tipo_lab: 'jefe', ref_nom_lab: 'persona', ref_tel_lab: '87654321', ref_correo_lab: 'trabajo@example.test'
+    } }, files: [], csas: '' } });
+    if (request.url.includes('send_confirmdata.php')) return Promise.resolve({ data: { status: 'OK', payload: { data: { sync_status: 'PENDING' } } } });
+    return Promise.resolve({ data: { status: 'OK', payload: { data: {} } } });
+  });
+  axios.post.mockImplementation(url => url.includes('getProfileSendStatus.php')
+    ? Promise.resolve({ data: { status: 'OK', payload: { data: { sync_status: 'COMPLETED', scores_synced: true } } } })
+    : Promise.resolve({ data: 'Approve' }));
+  postDidit.mockResolvedValue({ didit_status: 'Approved', identity_matches: true, is_verified: true });
+
+  render(<AppContext.Provider value={{ logeado: { token: 'sesion-usuario' }, set_logeado: jest.fn() }}>
+    <ThemeProvider theme={createTheme()}><MemoryRouter><Perfil /></MemoryRouter></ThemeProvider>
+  </AppContext.Provider>);
+
+  const send = await screen.findByRole('button', { name: /enviar a validar mis datos/i });
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmo' }));
+  expect(await screen.findByText('Evaluación completada')).toBeInTheDocument();
+  const finalSend = screen.getByRole('button', { name: 'Enviar perfil a validar' });
+  await act(async () => { fireEvent.click(finalSend); });
+
+  await waitFor(() => expect(sentRequests.filter(url => url.includes('send_confirmdata.php'))).toHaveLength(1));
+  expect(axios.request.mock.calls.find(([request]) => request.url.includes('putProfile.php'))[0].data.array.errores_perfil).toBe(20);
+});
+
 test('FAILED se recupera a COMPLETED al volver el foco sin reenviar los datos', async () => {
   const currentStatus = { value: 'FAILED' };
   renderPerfilWithSendStatus(() => currentStatus.value);
@@ -202,7 +237,7 @@ test('FAILED persistente escala a soporte y permite actualizar estado manualment
   }
 });
 
-test('solo permite reenviar un perfil completado después de guardar un cambio real', async () => {
+test('conserva los cambios guardados del perfil después de recargar', async () => {
   localStorage.setItem(DIDIT_RETURN_PATH_KEY, '/perfil');
   localStorage.removeItem('arani_profile_changes_pending_cliente');
   const profile = {
@@ -233,8 +268,8 @@ test('solo permite reenviar un perfil completado después de guardar un cambio r
   </AppContext.Provider>);
   const firstVisit = renderPerfil();
 
-  expect(await screen.findByRole('button', { name: 'Perfil enviado a validar' })).toBeDisabled();
   expect(await screen.findByText('Identidad verificada')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('button', { name: /enviar a validar mis datos/i })).toBeEnabled());
   for (let step = 0; step < 6; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Anterior' }));
   fireEvent.click(screen.getByText('12345678'));
   await act(async () => { fireEvent.focus(window); });
