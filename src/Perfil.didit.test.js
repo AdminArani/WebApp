@@ -43,6 +43,26 @@ function renderPerfilWithSendStatus(getStatus, diditData = { didit_status: 'Appr
   </AppContext.Provider>);
 }
 
+test('envía a putProfile el código de tipo laboral cuando DecisionRules responde Work Type Not Eligible', async () => {
+  renderPerfilWithSendStatus(() => 'NOT_STARTED');
+  axios.post.mockImplementation(url => url.includes('getProfileSendStatus.php')
+    ? Promise.resolve({ data: { status: 'OK', payload: { data: { sync_status: 'NOT_STARTED', scores_synced: false } } } })
+    : Promise.resolve({ data: 'Work Type Not Eligible' }));
+
+  const send = await screen.findByRole('button', { name: /enviar a validar mis datos/i });
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmo' }));
+
+  expect(await screen.findByText('Evaluación completada')).toBeInTheDocument();
+  expect(screen.queryByText(/no se pudo completar la validación/i)).not.toBeInTheDocument();
+  const decisionRequest = axios.post.mock.calls.find(([url]) => url.includes('sendRule.php'));
+  expect(decisionRequest[1].data.education).toBe('1');
+  expect(decisionRequest[1].data.workType).toBe('empleado');
+  const profileUpdate = axios.request.mock.calls.find(([request]) => request.url.includes('putProfile.php'));
+  expect(profileUpdate[0].data.array.errores_perfil).toBe(12);
+});
+
 test.each([
   ['Declined', false, /reintentar verificación/i],
   ['Not Started', null, /iniciar verificación/i],

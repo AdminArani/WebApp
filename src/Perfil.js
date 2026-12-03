@@ -579,6 +579,7 @@ function Perfil() {
       "Insufficient Work Experience": 10,
       "Education Invalid": 11,
       "Work Type Failed": 12,
+      "Work Type Not Eligible": 12,
       "Missing Required Documents": 13,
       "Selfie Validation Failed": 14,
       "RP Validation Failed": 15,
