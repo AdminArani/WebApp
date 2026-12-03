@@ -81,6 +81,7 @@ function Perfil() {
   const validacionActiva = useRef(false);
   const solicitudesPerfil = useRef(new AbortController());
   const aprobacionDiditMostrada = useRef(false);
+  const redirigirAlCompletarEnvio = useRef(false);
   const { status: estadoEnvioPerfil, refresh: consultarEnvioPerfil, markProcessing: iniciarSeguimientoEnvio } = useProfileSendStatus(gContext.logeado?.token);
   // const [cargandoDatosPerfil, set_cargandoDatosPerfil] = useState(false);
 
@@ -150,6 +151,11 @@ function Perfil() {
       localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
     }
   }, [returningFromDidit]);
+  useEffect(() => {
+    if (!redirigirAlCompletarEnvio.current || estadoEnvioPerfil !== 'COMPLETED') return undefined;
+    const timer = setTimeout(() => navigate('/'), 800);
+    return () => clearTimeout(timer);
+  }, [estadoEnvioPerfil, navigate]);
   useEffect(() => {
     if (returningFromDidit || !navigator.geolocation) return;
 
@@ -705,6 +711,7 @@ function Perfil() {
       if (response.data?.status !== "OK") {
         throw new Error(response.data?.payload?.message || 'El endpoint no confirmó el envío de los datos.');
       }
+      redirigirAlCompletarEnvio.current = true;
       const cambiosPosterioresAlEnvio = datosGuardadosActuales.current !== snapshotSolicitud;
       if (cambiosPosterioresAlEnvio) {
         localStorage.setItem(cambiosPerfilPendientesKey(usuarioDetalle.customer_id), 'true');

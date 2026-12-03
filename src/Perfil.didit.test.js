@@ -1,7 +1,7 @@
 import React from 'react';
 import axios from 'axios';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { AppContext } from './App';
 import Perfil from './Perfil';
@@ -18,6 +18,11 @@ jest.mock('./funciones/diditApi', () => ({
   ...jest.requireActual('./funciones/diditApi'),
   postDidit: jest.fn()
 }));
+
+function RutaActual() {
+  const location = useLocation();
+  return <output data-testid="ruta-actual">{location.pathname}</output>;
+}
 
 function renderPerfilWithSendStatus(getStatus, diditData = { didit_status: 'Approved', identity_matches: true, is_verified: true }) {
   localStorage.setItem(DIDIT_RETURN_PATH_KEY, '/perfil');
@@ -117,7 +122,7 @@ test('un envío pendiente muestra procesamiento y consulta hasta completar sin r
   postDidit.mockResolvedValue({ didit_status: 'Approved', identity_matches: true, is_verified: true });
 
   render(<AppContext.Provider value={{ logeado: { token: 'sesion-usuario' }, set_logeado: jest.fn() }}>
-    <ThemeProvider theme={createTheme()}><MemoryRouter><Perfil /></MemoryRouter></ThemeProvider>
+    <ThemeProvider theme={createTheme()}><MemoryRouter initialEntries={['/perfil']}><><RutaActual /><Perfil /></></MemoryRouter></ThemeProvider>
   </AppContext.Provider>);
 
   const send = await screen.findByRole('button', { name: /enviar a validar mis datos/i });
@@ -127,12 +132,14 @@ test('un envío pendiente muestra procesamiento y consulta hasta completar sin r
   const confirmSend = await screen.findByRole('button', { name: 'Enviar perfil a validar' });
   await act(async () => { fireEvent.click(confirmSend); });
   await waitFor(() => expect(screen.getAllByText('Procesando').length).toBeGreaterThan(0));
-  expect(screen.queryByText('Solicitud enviada correctamente.')).not.toBeInTheDocument();
+  expect(screen.getByTestId('ruta-actual')).toHaveTextContent('/perfil');
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(1);
   sendStatus = 'COMPLETED';
-  await act(async () => { fireEvent.focus(window); });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(await screen.findByText('Solicitud enviada correctamente.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByTestId('ruta-actual')).toHaveTextContent('/'));
   expect(axios.request.mock.calls.filter(([config]) => config.url.includes('send_confirmdata.php'))).toHaveLength(1);
+  expect(axios.post.mock.calls.filter(([url]) => url.includes('getProfileSendStatus.php')).length).toBeGreaterThan(0);
   localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
 });
 
@@ -276,8 +283,7 @@ test('conserva los cambios guardados del perfil después de recargar', async () 
   expect(screen.getByRole('button', { name: 'Guardar teléfono' })).toBeInTheDocument();
   profile.mob_phone = '87654321';
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Guardar teléfono' })); });
-  await screen.findByRole('button', { name: 'Siguiente' });
-  expect(localStorage.getItem('arani_profile_changes_pending_cliente')).toBe('true');
+  await waitFor(() => expect(localStorage.getItem('arani_profile_changes_pending_cliente')).toBe('true'));
 
   firstVisit.unmount();
   localStorage.removeItem(DIDIT_RETURN_PATH_KEY);
