@@ -67,7 +67,7 @@ function Perfil() {
   const [cambiosGuardados, setCambiosGuardados] = useState(false);
   const campoFaltanteDestino = useRef(null);
   const [perfilModificado, set_perfilModificado] = useState(false);
-  const [pasoPerfil, set_pasoPerfil] = useState(returningFromDidit ? 6 : 0);
+  const [pasoPerfil, set_pasoPerfil] = useState(returningFromDidit ? 6 : 5);
   const [mensajePasoIncompleto, set_mensajePasoIncompleto] = useState('');
   const [estadoDidit, set_estadoDidit] = useState('checking');
   const [identityMatches, setIdentityMatches] = useState(null);
@@ -108,7 +108,8 @@ function Perfil() {
   const [errorMessage, setErrorMessage] = useState('');
   const diditPendiente = ['checking', 'In Progress', 'Awaiting User', 'In Review', 'Resubmitted'].includes(estadoDidit);
   const diditAprobado = estadoDidit === 'Approved' && identityMatches === true && diditVerified;
-  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED' && !(estadoEnvioPerfil === 'COMPLETED' && (cambiosGuardados || diditAprobado));
+  const envioBloqueado = estadoEnvioPerfil !== 'NOT_STARTED' && !(estadoEnvioPerfil === 'COMPLETED' && cambiosGuardados);
+  const sinCambiosDesdeEnvio = estadoEnvioPerfil === 'COMPLETED' && !cambiosGuardados;
   const diditRechazado = /declin|reject|fail|mismatch|expired|no pertenece|no coincide|no corresponde/i.test(estadoDidit);
   const mensajeErrorIdentidad = errorVerificacion || (diditRechazado
     ? getDiditFailureMessage({ verification_status: estadoDidit })
@@ -138,7 +139,7 @@ function Perfil() {
     set_perfilModificado(true);
     set_openEditarCampos(false);
     set_moduloEditarActivo('');
-    set_pasoPerfil(6);
+    set_pasoPerfil(5);
     if (sessionStorage.getItem(DIDIT_SESSION_STORAGE_KEY)) {
       sessionStorage.removeItem(DIDIT_SESSION_STORAGE_KEY);
     }
@@ -533,11 +534,48 @@ function Perfil() {
     set_mensajePasoIncompleto('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  const avanzarPasoPerfil = () => {
-    const camposFaltantesPaso = obtenerCamposFaltantes().filter(campo => pasosPorCampo[gruposDeCampos[campo] || campo] === pasoPerfil);
-    if (camposFaltantesPaso.length) {
-      set_mensajePasoIncompleto(`Completa todos los campos obligatorios de esta sección: ${camposFaltantesPaso.join(', ')}.`);
+  const faltanDatosPrevios = obtenerCamposFaltantes().some(campo => campo !== 'Verificación de identidad');
+  const crearHuella = texto => String([...texto].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0));
+  const claveRechazo = `arani_profile_rechazo_${usuarioDetalle.customer_id}`;
+  const rechazadoSinCambios = !!usuarioDetalle.customer_id && localStorage.getItem(claveRechazo) === crearHuella(crearSnapshotDatosEditables(usuarioDetalle));
+  const avanzarPasoPerfil = async () => {
+    const faltantes = obtenerCamposFaltantes();
+    const delPaso = faltantes.filter(campo => pasosPorCampo[gruposDeCampos[campo] || campo] === pasoPerfil);
+    if (delPaso.length) {
+      set_mensajePasoIncompleto(`Completa todos los campos obligatorios de esta sección: ${delPaso.join(', ')}.`);
       return;
+    }
+    // Índice 5 = paso 6
+    if (pasoPerfil === 5) {
+      if (sinCambiosDesdeEnvio || rechazadoSinCambios) return;
+      const pendientes = faltantes.filter(campo => campo !== 'Verificación de identidad');
+      if (pendientes.length) {
+        set_mensajePasoIncompleto(`Antes de continuar completa: ${pendientes.join(', ')}.`);
+        return;
+      }
+      if (['CHECKING', 'UNAVAILABLE'].includes(estadoEnvioPerfil)) {
+        set_mensajePasoIncompleto('Estamos consultando tu estado. Intenta en unos segundos.');
+        return;
+      }
+      const puedeEvaluar = !usuarioAprobadoManual && ['NOT_STARTED', 'COMPLETED'].includes(estadoEnvioPerfil);
+      const clave = `arani_profile_pre_eval_${usuarioDetalle.customer_id}`;
+      const huella = crearHuella(crearSnapshotDatosEditables(usuarioDetalle));
+      if (puedeEvaluar && localStorage.getItem(clave) !== huella) {
+        const resultado = await confirmarValidacionPerfil(true);
+        if (resultado !== 20) {
+          if (resultado) localStorage.setItem(claveRechazo, huella);
+          set_mensajePasoIncompleto(resultado
+            ? <>
+                Por ahora no fue posible aprobar tu préstamo tras el análisis de tu perfil. Tu situación puede mejorar con el tiempo, por lo que te invitamos a volver a intentarlo en 6 meses para una nueva evaluación. Para más detalles{' '}
+                <a href="https://www.arani.hn/erroresperfil.php" target="_blank" rel="noopener noreferrer" style={{ color: '#1976d2', textDecoration: 'underline' }}>
+                  haz clic aquí
+                </a>.
+              </>
+            : 'No se pudo validar. Inténtalo de nuevo.');
+          return;
+        }
+        localStorage.setItem(clave, huella);
+      }
     }
     cambiarPasoPerfil(pasoPerfil + 1);
   };
@@ -556,11 +594,13 @@ function Perfil() {
       }
     }
   }, [pasoPerfil]);
-  const confirmarValidacionPerfil = async () => {
-    if (validacionActiva.current) return;
+  const confirmarValidacionPerfil = async (primeraVez) => {
+    const esPrimera = primeraVez === true;
+    if (validacionActiva.current) return false;
     validacionActiva.current = true;
     setEnviandoValidacion(true);
     setErrorValidacion('');
+    const identidadOk = esPrimera || diditAprobado ? 1 : 0;
     const requestBody = {
       data: {
         age: usuarioDetalle.age,
@@ -570,11 +610,11 @@ function Perfil() {
         education: usuarioDetalle.education,
         workType: usuarioDetalle.income_status,
         documentsUploaded: 1,
-        selfieValidationPassed: diditAprobado ? 1 : 0,
+        selfieValidationPassed: identidadOk,
         rpValidationPassed: 1,
         rpTime: 1,
         referralsUploaded: 1,
-        identityValidationPassed: diditAprobado ? 1 : 0,
+        identityValidationPassed: identidadOk,
         bankAccountValid: 1
       }
     };
@@ -595,19 +635,19 @@ function Perfil() {
       "Invalid Bank Account": 19,
       "Approve": 20
     };
-
     try {
-      const diditData = await postDidit('status', {
-        sid: gContext.logeado?.token
-      }, { signal: solicitudesPerfil.current.signal });
-      const resultadoIdentidad = interpretDiditStatus(diditData);
-      set_estadoDidit(resultadoIdentidad.effectiveStatus || 'unknown');
-      setIdentityMatches(resultadoIdentidad.identityMatches);
-      setDiditVerified(resultadoIdentidad.isVerified);
-      if (!resultadoIdentidad.approved) {
-        throw new Error('La verificación de identidad todavía no está aprobada.');
+      if (!esPrimera) {
+        const diditData = await postDidit('status', {
+          sid: gContext.logeado?.token
+        }, { signal: solicitudesPerfil.current.signal });
+        const resultadoIdentidad = interpretDiditStatus(diditData);
+        set_estadoDidit(resultadoIdentidad.effectiveStatus || 'unknown');
+        setIdentityMatches(resultadoIdentidad.identityMatches);
+        setDiditVerified(resultadoIdentidad.isVerified);
+        if (!resultadoIdentidad.approved) {
+          throw new Error('La verificación de identidad todavía no está aprobada.');
+        }
       }
-
       const response = await axios.post(`${config.apiUrl}/api/DecisionRules/sendRule.php`, requestBody, {
         signal: solicitudesPerfil.current.signal,
         timeout: 0,
@@ -620,11 +660,9 @@ function Perfil() {
         ? response.data
         : response.data?.message || response.data?.result || response.data?.status || response.data?.error || response.data?.[0];
       const errorCode = codigosPorResultado[resultado];
-
       if (errorCode === undefined) {
         throw new Error("La respuesta de DecisionRules no contiene un resultado reconocido.");
       }
-
       const updateResponse = await axios.request({
         signal: solicitudesPerfil.current.signal,
         url: `${config.apiUrl}/api/app/putProfile.php`,
@@ -632,21 +670,21 @@ function Perfil() {
         timeout: 0,
         data: {
           sid: gContext.logeado?.token,
-          array: {
-            errores_perfil: errorCode
-          }
+          array: { errores_perfil: errorCode }
         }
       });
-
       if (updateResponse.data.status !== "OK") {
         throw new Error("No se pudo guardar el resultado de la evaluación en el perfil.");
       }
-
-      setOpenConfirmModal(false);
-      setSuccessDialogOpen(true);
+      if (!esPrimera) {
+        setOpenConfirmModal(false);
+        setSuccessDialogOpen(true);
+      }
+      return errorCode;
     } catch (error) {
       console.error("Error al completar la validación del perfil:", error);
       setErrorValidacion("No se pudo completar la validación. Revisa tu conexión e inténtalo de nuevo.");
+      return false;
     } finally {
       validacionActiva.current = false;
       setEnviandoValidacion(false);
@@ -678,7 +716,7 @@ function Perfil() {
       }
 
       const estadoActualEnvio = await getProfileSendStatus(gContext.logeado.token, solicitudesPerfil.current.signal);
-      const datosCambiados = diditAprobado || cambiosGuardados || (datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current);
+      const datosCambiados = cambiosGuardados || (datosGuardadosActuales.current !== null && datosGuardadosActuales.current !== perfilEnviado.current);
       if (estadoActualEnvio !== 'NOT_STARTED' && !(estadoActualEnvio === 'COMPLETED' && datosCambiados)) {
         setSuccessDialogOpen(false);
         consultarEnvioPerfil();
@@ -1714,7 +1752,7 @@ function Perfil() {
                                     id="campo-Verificación de identidad"
                                     variant="contained"
                                     size="large"
-                                    disabled={diditPendiente || (estadoDidit !== 'unknown' && (diditAttemptsRemaining === 0 || diditCanRetry === false || diditRetryAfter > 0)) || (estadoDidit === 'Approved' && !diditAprobado)}
+                                    disabled={(faltanDatosPrevios && estadoDidit !== 'unknown') || diditPendiente || (estadoDidit !== 'unknown' && (diditAttemptsRemaining === 0 || diditCanRetry === false || diditRetryAfter > 0)) || (estadoDidit === 'Approved' && !diditAprobado)}
                                     onClick={() => {
                                       if (estadoDidit === 'unknown') {
                                         set_estadoDidit('checking');
@@ -1786,7 +1824,7 @@ function Perfil() {
               }} onClick={() => setOpenConfirmModal(true)} // Abre el modal al hacer clic
               disabled={!tieneTodosCamposObligatoriosHechos() || (!perfilModificado && !diditAprobado) || datosEnviadosArevision || envioBloqueado}
               >
-                                    {estadoEnvioPerfil === 'COMPLETED' && !cambiosGuardados && !diditAprobado ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING', 'FAILED'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
+                                    {estadoEnvioPerfil === 'COMPLETED' && !cambiosGuardados ? 'Perfil enviado a validar' : ['CHECKING', 'PENDING', 'PROCESSING', 'FAILED'].includes(estadoEnvioPerfil) ? 'Procesando' : 'Enviar a validar mis datos'}
                                 </Button>
 
                                 {/* Modal de confirmación */}
@@ -1851,10 +1889,20 @@ function Perfil() {
                                 <Button disabled={pasoPerfil === 0} onClick={() => cambiarPasoPerfil(pasoPerfil - 1)} variant="outlined">
                                   Anterior
                                 </Button>
-                                {pasoPerfil < pasosPerfil.length - 1 && <Button onClick={avanzarPasoPerfil} variant="contained">
-                                  Siguiente
+                                {pasoPerfil < pasosPerfil.length - 1 && <Button onClick={avanzarPasoPerfil} variant="contained"
+                                  disabled={enviandoValidacion || (pasoPerfil === 5 && (sinCambiosDesdeEnvio || rechazadoSinCambios))}>
+                                  {enviandoValidacion ? 'Validando...' : 'Siguiente'}
                                 </Button>}
                               </Grid>
+                              {pasoPerfil === 5 && (sinCambiosDesdeEnvio || rechazadoSinCambios) && <Grid item xs={12}>
+                                <Typography variant="body2" sx={{ mt: 2, color: '#d32f2f', fontWeight: 700, textAlign: 'right' }}>
+                                  Debes actualizar al menos un dato para poder dar clic en Siguiente.
+                                  {rechazadoSinCambios && <>
+                                    {' '}Por ahora no fue posible aprobar tu préstamo. Para más detalles{' '}
+                                    <a href="https://www.arani.hn/erroresperfil.php" target="_blank" rel="noopener noreferrer" style={{ color: '#1976d2', textDecoration: 'underline' }}>haz clic aquí</a>.
+                                  </>}
+                                </Typography>
+                              </Grid>}
                             {/* <Grid item xs={12} sm={6}>
                              <List>
                              <ListItemButton onClick={()=>{set_moduloEditarActivo('documentos'); set_openEditarCampos(true);}}>
