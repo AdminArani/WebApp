@@ -22,7 +22,11 @@ import { orange } from "@mui/material/colors";
 const feriadosSinServicio = {
   "2026-10-07": { nombre: "Morazánico", desde: "12:00" },
   "2026-10-08": { nombre: "Morazánico" },
-  "2026-10-09": { nombre: "Morazánico" }
+  "2026-10-09": { nombre: "Morazánico" },
+  "2026-12-24": { nombre: "Navidad", desde: "12:00" },
+  "2026-12-25": { nombre: "Navidad" },
+  "2026-12-31": { nombre: "Año Nuevo", desde: "12:00" },
+  "2027-01-01": { nombre: "Año Nuevo" }
 };
 
 const obtenerFechaHonduras = () => {
@@ -203,7 +207,7 @@ function Main() {
         setUbicacion(ubicacionTexto);
 
         // Lista de ubicaciones permitidas
-        const ubicacionesPermitidas = ["Tegucigalpa, Honduras", "Comayagüela, Honduras", "Valle de Angeles, Honduras", "Choloma, Honduras", "La Lima, Honduras", "Villanueva, Honduras", "El Progreso, Honduras", "San Pedro Sula, Honduras", "Puerto Cortés, Honduras", "El Progreso, Honduras", "Danlí, Honduras", "Danlì, Honduras", "Danli, Honduras", "Choluteca, Honduras", "Comayagua, Honduras", "Siguatepeque, Honduras", "La Ceiba, Honduras", "La Paz, Honduras", "Santa Rosa de Copán, Honduras", "Gracias, Honduras", "Roatán, Honduras", "French Harbour, Honduras", "Santa Rosa, Honduras","Tela, Honduras" ,"Intibucá, Honduras" ];
+        const ubicacionesPermitidas = ["Tegucigalpa, Honduras", "Comayaguela, Honduras", "Valle de Angeles, Honduras", "Choloma, Honduras", "La Lima, Honduras", "Villanueva, Honduras", "El Progreso, Honduras", "San Pedro Sula, Honduras", "Puerto Cortés, Honduras", "El Progreso, Honduras", "Danlí, Honduras", "Danlì, Honduras", "Danli, Honduras", "Choluteca, Honduras", "Comayagua, Honduras", "Siguatepeque, Honduras", "La Ceiba, Honduras", "La Paz, Honduras", "Santa Rosa de Copán, Honduras", "Gracias, Honduras", "Roatán, Honduras", "French Harbour, Honduras", "Santa Rosa, Honduras","Tela, Honduras" ,"Intibucá, Honduras" ];
         const ubicacionesPermitidasNormalizadas = ubicacionesPermitidas.map(normalizarTexto);
         const ubicacionTextoNormalizada = normalizarTexto(ubicacionTexto);
 
